@@ -2336,6 +2336,54 @@ button.back.settings-back {
 .log-swap-in {
   animation: state-dissolve var(--dur-exit) var(--ease-state) both;
 }
+/* Log RODS grid horizontal day-slide (slidepatch, 2026-11-28) — transforms only, zero layout shift at rest. */
+.log-grid-stage {
+  position: relative;
+}
+.log-grid-stage.is-sliding {
+  overflow: hidden;
+  border-radius: var(--r-10);
+}
+.log-grid-pane {
+  display: block;
+}
+.log-grid-pane.log-grid-outgoing {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.log-grid-pane.log-grid-enter-left {
+  animation: log-grid-enter-left 280ms ease-out both;
+  will-change: transform;
+}
+.log-grid-pane.log-grid-exit-left {
+  animation: log-grid-exit-left 280ms ease-out both;
+  will-change: transform;
+}
+.log-grid-pane.log-grid-enter-right {
+  animation: log-grid-enter-right 280ms ease-out both;
+  will-change: transform;
+}
+.log-grid-pane.log-grid-exit-right {
+  animation: log-grid-exit-right 280ms ease-out both;
+  will-change: transform;
+}
+@keyframes log-grid-enter-left {
+  from { transform: translate3d(100%, 0, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+@keyframes log-grid-exit-left {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(-100%, 0, 0); }
+}
+@keyframes log-grid-enter-right {
+  from { transform: translate3d(-100%, 0, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+@keyframes log-grid-exit-right {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(100%, 0, 0); }
+}
 /* DrivingView arrival */
 main.drive.drive-enter {
   animation: state-dissolve var(--dur-exit) var(--ease-state) both;
@@ -2374,10 +2422,17 @@ main.drive.drive-enter {
   .sheet[data-step-swap="1"] > :not(.sheet-handle):not(.sheet-head),
   .day-swap-in,
   .log-swap-in,
+  .log-grid-pane.log-grid-enter-left,
+  .log-grid-pane.log-grid-exit-left,
+  .log-grid-pane.log-grid-enter-right,
+  .log-grid-pane.log-grid-exit-right,
   main.drive.drive-enter {
     animation: none;
     transform: none;
     opacity: 1;
+  }
+  .log-grid-pane.log-grid-outgoing {
+    display: none;
   }
   button.entry.is-morph-source {
     opacity: 1;
