@@ -4252,6 +4252,8 @@ function carrierDay(now: number, back: number, s: State): { start: number; end: 
 
 export const LOG_SWIPE_MIN_X = 56;
 export const LOG_SWIPE_RATIO = 1.5;
+export const LOG_GRID_SLIDE_MS = 280;
+const LOG_GRID_SLIDE_CLEANUP_MS = 300;
 
 /**
  * Classify a completed touch gesture on the Log day view (grid + rows area).
@@ -4291,7 +4293,7 @@ function isLogSwipeControlTarget(t: EventTarget | null): boolean {
  * edit panel — the small Edit and × buttons (25×28px) are gone, and delete lives inside the panel,
  * with undo. The resolved timeline and the overlap and violation reports are unchanged.
  */
-function LogTab({ s, now, ev, notices }: { s: State; now: number; ev: FullEvaluation; notices?: ComponentChildren }) {
+function LogTab({ s, now, ev, notices, isActive = true }: { s: State; now: number; ev: FullEvaluation; notices?: ComponentChildren; isActive?: boolean }) {
   const [back, setBack] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const swipeRef = useRef<{ x: number; y: number; maxDy: number } | null>(null);
@@ -4299,6 +4301,7 @@ function LogTab({ s, now, ev, notices }: { s: State; now: number; ev: FullEvalua
   useEffect(() => { scrollRef.current?.scrollTo?.(0, 0); }, [back]);
   const openEditSheet = useSheet();
   const morphSourceKey = openEditSheet?.kind === 'edit' && activeMorphOrigin?.mode === 'log' ? activeMorphOrigin.key ?? null : null;
+  const reducedMotion = prefersReducedMotion();
   const logViewKey = `${back}:${s.logResolved ? 1 : 0}`;
   const prevLogViewRef = useRef(logViewKey);
   const logSwapEpochRef = useRef(0);
@@ -4306,9 +4309,9 @@ function LogTab({ s, now, ev, notices }: { s: State; now: number; ev: FullEvalua
   const [, setLogSwapDone] = useState(0);
   if (prevLogViewRef.current !== logViewKey) {
     prevLogViewRef.current = logViewKey;
-    activeLogSwapRef.current = prefersReducedMotion() ? 0 : ++logSwapEpochRef.current;
+    activeLogSwapRef.current = reducedMotion ? 0 : ++logSwapEpochRef.current;
   }
-  const logSwapIn = !prefersReducedMotion() && activeLogSwapRef.current > 0;
+  const logSwapIn = !reducedMotion && activeLogSwapRef.current > 0;
   useEffect(() => {
     const epoch = activeLogSwapRef.current;
     if (epoch === 0) return;
@@ -4325,6 +4328,60 @@ function LogTab({ s, now, ev, notices }: { s: State; now: number; ev: FullEvalua
     }, 220);
     return () => clearTimeout(t);
   }, [logViewKey]);
+  const prevBackRef = useRef(back);
+  const lastGridSnapRef = useRef<{ from: number; to: number; tz: string; segments: Segment[] } | null>(null);
+  const gridSlideSeqRef = useRef(0);
+  const gridPaneKeyRef = useRef(0);
+  const activeGridSlideRef = useRef<{
+    seq: number;
+    dir: 'left' | 'right';
+    outFrom: number;
+    outTo: number;
+    outTz: string;
+    outSegments: Segment[];
+  } | null>(null);
+  const [, setGridSlideTick] = useState(0);
+  if (prevBackRef.current !== back) {
+    const prevBack = prevBackRef.current;
+    prevBackRef.current = back;
+    const snap = lastGridSnapRef.current;
+    if (!reducedMotion && isActive && openEditSheet === null && snap) {
+      // Next day (back decreases) slides LEFT (outgoing exits left, incoming enters from right);
+      // Previous day (back increases) slides RIGHT (mirror image).
+      const dir: 'left' | 'right' = back < prevBack ? 'left' : 'right';
+      const seq = ++gridSlideSeqRef.current;
+      gridPaneKeyRef.current = seq;
+      activeGridSlideRef.current = {
+        seq,
+        dir,
+        outFrom: snap.from,
+        outTo: snap.to,
+        outTz: snap.tz,
+        outSegments: snap.segments,
+      };
+    } else {
+      activeGridSlideRef.current = null;
+    }
+  } else if (activeGridSlideRef.current && (!isActive || reducedMotion || openEditSheet !== null || activeGridSlideRef.current.outTz !== s.config.timeZone)) {
+    activeGridSlideRef.current = null;
+  }
+  const gridSlide = activeGridSlideRef.current;
+  const clearGridSlide = (seq: number) => {
+    if (activeGridSlideRef.current?.seq === seq) {
+      activeGridSlideRef.current = null;
+      setGridSlideTick((n) => n + 1);
+    }
+  };
+  const activeGridSlideSeq = gridSlide?.seq ?? 0;
+  useEffect(() => {
+    if (activeGridSlideSeq === 0) return;
+    if (!isActive || prefersReducedMotion()) {
+      clearGridSlide(activeGridSlideSeq);
+      return;
+    }
+    const t = setTimeout(() => clearGridSlide(activeGridSlideSeq), LOG_GRID_SLIDE_CLEANUP_MS);
+    return () => clearTimeout(t);
+  }, [activeGridSlideSeq, isActive]);
   const day = carrierDay(now, back, s);
   const earliest = Math.min(now, ...s.segments.map((x) => x.start), ...s.tentative.map((x) => x.start));
   const canBack = day.start > earliest;
@@ -4409,6 +4466,7 @@ function LogTab({ s, now, ev, notices }: { s: State; now: number; ev: FullEvalua
    * overstated PC time on the driver's own log (cover-note §6, round 5).
    */
   const resolved = joinDisplayRows(normalize(allSegments(s, now), { merge: false }));
+  lastGridSnapRef.current = { from: day.start, to: day.end, tz: s.config.timeZone, segments: resolved };
   const totals: Record<DutyStatus, number> = { OFF: 0, SB: 0, D: 0, ON: 0 };
   for (const x of resolved) totals[x.status] += x.end - x.start;
   // The shown day's totals, from the same resolved timeline, clipped to the day and to now.
@@ -4428,15 +4486,36 @@ function LogTab({ s, now, ev, notices }: { s: State; now: number; ev: FullEvalua
     <>
       <div class="log-pin">
         <div class="daynav" {...daySwipeProps}>
-          <button class="icon-btn" aria-label="Previous day" disabled={!canBack} onClick={() => setBack(back + 1)}><Icon d={I.back} /></button>
+          <button class="icon-btn" aria-label="Previous day" disabled={!canBack} onClick={() => setBack((b) => b + 1)}><Icon d={I.back} /></button>
           <div class="daynav-title"><b>{back === 0 ? `Today, ${dayName}` : dayName}</b><span class="muted small">Carrier day from {formatDayStartHM(s.config)}{twoZones ? <> {s.config.timeZone} · {clock(day.start)} on this phone</> : null}</span></div>
-          <button class="icon-btn" aria-label="Next day" disabled={back === 0} onClick={() => setBack(back - 1)}><Icon d={I.next} /></button>
+          <button class="icon-btn" aria-label="Next day" disabled={back === 0} onClick={() => setBack((b) => Math.max(0, b - 1))}><Icon d={I.next} /></button>
         </div>
         <p class="muted small log-scratchpad-note" data-log-scratchpad="1">Planning scratchpad — your ELD is the record.</p>
         <section class="card log-graph-card" data-log-swipe-zone="grid" {...daySwipeProps}>
           {/* The resolved timeline, as the clocks read it: drawn raw, a break added inside a drive showed the
               drive running straight through it, on top of the break (log editor redesign, 2026-10-13). */}
-          <Grid segments={resolved} from={day.start} to={day.end} tz={s.config.timeZone} />
+          <div
+            class={gridSlide ? `log-grid-stage is-sliding log-slide-${gridSlide.dir}` : 'log-grid-stage'}
+            data-log-grid-stage="1"
+            data-log-slide={gridSlide ? gridSlide.dir : undefined}
+          >
+            <div
+              key={gridPaneKeyRef.current}
+              class={gridSlide ? `log-grid-pane log-grid-enter-${gridSlide.dir}` : 'log-grid-pane'}
+              onAnimationEnd={(e) => { if (gridSlide && e.target === e.currentTarget) clearGridSlide(gridSlide.seq); }}
+            >
+              <Grid segments={resolved} from={day.start} to={day.end} tz={s.config.timeZone} />
+            </div>
+            {gridSlide && (
+              <div
+                key={`out-${gridSlide.seq}`}
+                class={`log-grid-pane log-grid-outgoing log-grid-exit-${gridSlide.dir}`}
+                aria-hidden="true"
+              >
+                <Grid segments={gridSlide.outSegments} from={gridSlide.outFrom} to={gridSlide.outTo} tz={gridSlide.outTz} />
+              </div>
+            )}
+          </div>
           <div class="daytotals">
             {(['D', 'ON', 'OFF', 'SB'] as DutyStatus[]).map((k) => <div key={k} style={`--led: ${STATUS_COLOR[k]}`}><span class="muted small">{STATUS_LABEL[k]}</span><b>{dur(dayTotals[k])}</b></div>)}
           </div>
@@ -13710,7 +13789,7 @@ function AppShell({
         </section>
         <section class={`page page-log${activeStripPanel === 'log' ? ' is-active' : ''}`} inert={activeStripPanel !== 'log'} aria-hidden={activeStripPanel !== 'log'}>
           <TabBoundary key="log" tab="log">
-            <LogTab s={s} now={now} ev={ev} notices={<>{warnbox}{themeNoticeCard}<Notices ev={ev} now={now} s={s} /></>} />
+            <LogTab s={s} now={now} ev={ev} isActive={s.tab === 'log' && !inRoom} notices={<>{warnbox}{themeNoticeCard}<Notices ev={ev} now={now} s={s} /></>} />
           </TabBoundary>
         </section>
       </main>

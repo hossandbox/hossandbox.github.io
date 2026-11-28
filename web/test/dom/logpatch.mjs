@@ -4,7 +4,12 @@
 //   LP3 (F2b + F3 + F5)    — Past-day compare is TOTALS-ONLY: past day ending in >=10h OFF never reports a fresh 11:00; guide uses totals framing; mismatch reports side-by-side difference with NO apply control; matching totals report in-sync; lastEldCheckAt untouched.
 //   LP4 (Today + Fences)   — Today (back===0) keeps clocks compare-and-choose WITH day-fenced fills, clocks guide framing, lastEldCheckAt stamp; Now Refresh stays unscoped; storage keys unchanged.
 //   LP5 (F4)               — Disambiguated Log swipe: day-cycle swipe works on .daynav + .log-graph-card with all guards (vertical, sheet, mid-edit, 220ms swap, reduced-motion, boundaries, arrows); .log-scroll does NOT hijack horizontal swipes so Log -> Now strip paging stays intact.
+// Slidepatch DOM pins:
+//   SP1 (Slide direction)  — Next-day nav (arrow & swipe) applies left-slide treatment to grid, previous-day applies right-slide; rapid back-and-forth & same-dir flips always match navigation direction; CSS uses 280ms ease-out translate3d transforms only.
+//   SP2 (Reduced motion)   — With prefers-reduced-motion emulated, no slide treatment or outgoing pane is applied on arrows or swipes.
+//   SP3 (Cleanup & guard)  — After completion, grid has no residual transform/offset/clip class or outgoing pane; interrupting via tab switch, sheet open, or touchcancel never leaves grid offset or clipped; localStorage keys unchanged.
 import './domshim.mjs';
+import { readFileSync } from 'node:fs';
 
 const rawSetTimeout = globalThis.setTimeout;
 // Thu Nov 26, 2026 12:00 CST (so carrier day start 00:00 in America/Chicago gives clean midnight boundaries).
@@ -600,6 +605,237 @@ await pin('LP5. F4: Log day-cycle swipe works on .daynav and .log-graph-card wit
   if (!/Wed, Nov 25/.test(dayTitle())) return `Previous arrow broken: "${dayTitle()}"`;
   await clickNode(all((n) => n.localName === 'button' && n.attributes?.['aria-label'] === 'Next day', logPg())[0], 30);
   if (!/Today, Thu, Nov 26/.test(dayTitle())) return `Next arrow broken: "${dayTitle()}"`;
+  return true;
+});
+
+/* ---- Slidepatch helpers ---- */
+const gridStage = () => all((n) => n.attributes?.['data-log-grid-stage'] === '1', logPg())[0];
+const gridPanes = () => all((n) => has(n, 'log-grid-pane'), gridStage());
+const gridSlideState = () => {
+  const st = gridStage();
+  const panes = st ? gridPanes() : [];
+  const incoming = panes.find((p) => !has(p, 'log-grid-outgoing'));
+  const outgoing = panes.filter((p) => has(p, 'log-grid-outgoing'));
+  return {
+    stageClass: st?.attributes?.class || '',
+    dataSlide: st?.attributes?.['data-log-slide'] ?? null,
+    incomingClass: incoming?.attributes?.class || '',
+    outgoingCount: outgoing.length,
+    outgoingClass: outgoing[0]?.attributes?.class || '',
+    outgoingAriaHidden: outgoing[0]?.attributes?.['aria-hidden'] ?? null,
+    isAtRest:
+      !!st &&
+      !has(st, 'is-sliding') &&
+      !has(st, 'log-slide-left') &&
+      !has(st, 'log-slide-right') &&
+      !st.attributes?.['data-log-slide'] &&
+      !!incoming &&
+      !has(incoming, 'log-grid-enter-left') &&
+      !has(incoming, 'log-grid-enter-right') &&
+      outgoing.length === 0,
+  };
+};
+
+/* ---- SP1 (Slide direction: arrows + swipes + rapid flips + CSS transform-only check) ---- */
+await pin('SP1. Slidepatch: next-day applies left-slide, previous-day applies right-slide (arrows, swipes, rapid flip), CSS uses 280ms ease-out translate3d transforms only', async () => {
+  currentNowMs = T12ms;
+  globalThis.__reducedMotion = false;
+  const threeDaySegs = [
+    { status: 'OFF', start: day2Start, end: day2Start + 600, createdAt: 1 },
+    { status: 'D', start: day2Start + 600, end: day2Start + 720, createdAt: 2 },
+    { status: 'OFF', start: day1Start, end: day1Start + 600, createdAt: 3 },
+    { status: 'D', start: day1Start + 600, end: day1Start + 780, createdAt: 4 },
+    { status: 'OFF', start: day0Start, end: day0Start + 360, createdAt: 5 },
+    { status: 'D', start: day0Start + 360, end: day0Start + 480, createdAt: 6 },
+  ];
+  setState({
+    tab: 'log',
+    config: CFG,
+    nowOverride: T12,
+    disclaimerAcked: true,
+    historyAcknowledged: true,
+    segments: threeDaySegs,
+    tentative: [],
+    current: { status: 'ON', since: day0Start + 480, createdAt: 7 },
+  });
+  A.openSheet(null);
+  await resetLogToToday();
+  await sleep(340);
+
+  const rest0 = gridSlideState();
+  if (!rest0.isAtRest) return `grid not at rest initially: ${JSON.stringify(rest0)}`;
+
+  const prevBtn = () => all((n) => n.localName === 'button' && n.attributes?.['aria-label'] === 'Previous day', logPg())[0];
+  const nextBtn = () => all((n) => n.localName === 'button' && n.attributes?.['aria-label'] === 'Next day', logPg())[0];
+  const gridZone = () => all((n) => n.attributes?.['data-log-swipe-zone'] === 'grid', logPg())[0];
+
+  // 1. Previous day arrow (back 0 -> 1) -> RIGHT slide
+  await clickNode(prevBtn(), 30);
+  const sRight = gridSlideState();
+  if (
+    sRight.dataSlide !== 'right' ||
+    !sRight.stageClass.includes('is-sliding') ||
+    !sRight.stageClass.includes('log-slide-right') ||
+    !sRight.incomingClass.includes('log-grid-enter-right') ||
+    sRight.outgoingCount !== 1 ||
+    !sRight.outgoingClass.includes('log-grid-exit-right') ||
+    sRight.outgoingAriaHidden !== 'true'
+  ) {
+    return `previous-day arrow did not apply right-slide: ${JSON.stringify(sRight)}`;
+  }
+
+  // 2. Rapid flip mid-animation: Next day arrow (back 1 -> 0) -> immediately switches to LEFT slide
+  await clickNode(nextBtn(), 30);
+  const sLeftFlip = gridSlideState();
+  if (
+    sLeftFlip.dataSlide !== 'left' ||
+    !sLeftFlip.stageClass.includes('is-sliding') ||
+    !sLeftFlip.stageClass.includes('log-slide-left') ||
+    !sLeftFlip.incomingClass.includes('log-grid-enter-left') ||
+    sLeftFlip.outgoingCount !== 1 ||
+    !sLeftFlip.outgoingClass.includes('log-grid-exit-left')
+  ) {
+    return `rapid next-day flip did not apply left-slide: ${JSON.stringify(sLeftFlip)}`;
+  }
+
+  // 3. Rapid same-direction double click (back 0 -> 1 -> 2) -> stays RIGHT slide cleanly
+  await clickNode(prevBtn(), 25);
+  await clickNode(prevBtn(), 25);
+  const sDoubleRight = gridSlideState();
+  if (!/Tue, Nov 24/.test(dayTitle()) || sDoubleRight.dataSlide !== 'right' || !sDoubleRight.incomingClass.includes('log-grid-enter-right')) {
+    return `rapid double previous-day failed: title="${dayTitle()}" state=${JSON.stringify(sDoubleRight)}`;
+  }
+
+  // Wait for slide to settle at rest, then test swipe LEFT (next day -> left slide) and swipe RIGHT (prev day -> right slide)
+  await sleep(340);
+  const rest1 = gridSlideState();
+  if (!rest1.isAtRest) return `grid did not return to rest after rapid arrows: ${JSON.stringify(rest1)}`;
+
+  // Swipe LEFT on grid (back 2 -> 1, next day) -> LEFT slide
+  swipeNode(gridZone(), 260, 200, -120, 4);
+  await sleep(30);
+  const sSwipeLeft = gridSlideState();
+  if (!/Wed, Nov 25/.test(dayTitle()) || sSwipeLeft.dataSlide !== 'left' || !sSwipeLeft.incomingClass.includes('log-grid-enter-left') || !sSwipeLeft.outgoingClass.includes('log-grid-exit-left')) {
+    return `next-day swipe did not apply left-slide: title="${dayTitle()}" state=${JSON.stringify(sSwipeLeft)}`;
+  }
+  await sleep(340);
+
+  // Swipe RIGHT on grid (back 1 -> 2, previous day) -> RIGHT slide
+  swipeNode(gridZone(), 80, 200, 120, 4);
+  await sleep(30);
+  const sSwipeRight = gridSlideState();
+  if (!/Tue, Nov 24/.test(dayTitle()) || sSwipeRight.dataSlide !== 'right' || !sSwipeRight.incomingClass.includes('log-grid-enter-right') || !sSwipeRight.outgoingClass.includes('log-grid-exit-right')) {
+    return `previous-day swipe did not apply right-slide: title="${dayTitle()}" state=${JSON.stringify(sSwipeRight)}`;
+  }
+  await sleep(340);
+  await resetLogToToday();
+  await sleep(340);
+
+  // Static CSS invariant: keyframes use transform: translate3d only, duration 280ms ease-out, reduced-motion disables all 4.
+  const css = readFileSync('public/styles.css', 'utf8');
+  for (const name of ['log-grid-enter-left', 'log-grid-exit-left', 'log-grid-enter-right', 'log-grid-exit-right']) {
+    if (!css.includes(`animation: ${name} 280ms ease-out both;`)) {
+      return `styles.css missing 280ms ease-out animation for ${name}`;
+    }
+    const kfMatch = css.match(new RegExp(`@keyframes ${name}\\s*\\{([\\s\\S]*?)\\n\\}`));
+    if (!kfMatch) return `styles.css missing @keyframes ${name}`;
+    const body = kfMatch[1];
+    if (!/translate3d\(/.test(body) || /\b(width|height|margin|left|right|top|bottom)\s*:/.test(body)) {
+      return `@keyframes ${name} must use translate3d transform only: ${body}`;
+    }
+  }
+  return true;
+});
+
+/* ---- SP2 (Reduced motion emulated -> zero slide treatment) ---- */
+await pin('SP2. Slidepatch: prefers-reduced-motion disables slide treatment completely on arrows and swipes', async () => {
+  currentNowMs = T12ms;
+  globalThis.__reducedMotion = true;
+  try {
+    await resetLogToToday();
+    await sleep(40);
+    const prevBtn = () => all((n) => n.localName === 'button' && n.attributes?.['aria-label'] === 'Previous day', logPg())[0];
+    const nextBtn = () => all((n) => n.localName === 'button' && n.attributes?.['aria-label'] === 'Next day', logPg())[0];
+    const gridZone = () => all((n) => n.attributes?.['data-log-swipe-zone'] === 'grid', logPg())[0];
+
+    await clickNode(prevBtn(), 20);
+    const r1 = gridSlideState();
+    if (!/Wed, Nov 25/.test(dayTitle()) || !r1.isAtRest) {
+      return `reduced-motion previous arrow applied slide: title="${dayTitle()}" state=${JSON.stringify(r1)}`;
+    }
+    await clickNode(nextBtn(), 20);
+    const r2 = gridSlideState();
+    if (!/Today, Thu, Nov 26/.test(dayTitle()) || !r2.isAtRest) {
+      return `reduced-motion next arrow applied slide: title="${dayTitle()}" state=${JSON.stringify(r2)}`;
+    }
+    swipeNode(gridZone(), 80, 200, 120, 0);
+    await sleep(20);
+    const r3 = gridSlideState();
+    if (!/Wed, Nov 25/.test(dayTitle()) || !r3.isAtRest) {
+      return `reduced-motion swipe right applied slide: title="${dayTitle()}" state=${JSON.stringify(r3)}`;
+    }
+    swipeNode(gridZone(), 260, 200, -120, 0);
+    await sleep(20);
+    const r4 = gridSlideState();
+    if (!/Today, Thu, Nov 26/.test(dayTitle()) || !r4.isAtRest) {
+      return `reduced-motion swipe left applied slide: title="${dayTitle()}" state=${JSON.stringify(r4)}`;
+    }
+    return true;
+  } finally {
+    globalThis.__reducedMotion = false;
+  }
+});
+
+/* ---- SP3 (Post-animation cleanup, mid-slide interruption safety, touchcancel, storage invariant) ---- */
+await pin('SP3. Slidepatch: post-animation cleanup leaves zero residual classes; tab switch, sheet open, and touchcancel never leave grid offset/clipped; localStorage unchanged', async () => {
+  currentNowMs = T12ms;
+  globalThis.__reducedMotion = false;
+  await resetLogToToday();
+  await sleep(340);
+
+  const prevBtn = () => all((n) => n.localName === 'button' && n.attributes?.['aria-label'] === 'Previous day', logPg())[0];
+  const nextBtn = () => all((n) => n.localName === 'button' && n.attributes?.['aria-label'] === 'Next day', logPg())[0];
+  const gridZone = () => all((n) => n.attributes?.['data-log-swipe-zone'] === 'grid', logPg())[0];
+
+  // 1. Complete animation via timer cleanup -> zero residual classes/attrs/outgoing pane
+  await clickNode(prevBtn(), 30);
+  if (gridSlideState().isAtRest) return 'expected slide to be active at 30ms';
+  await sleep(320);
+  const afterDone = gridSlideState();
+  if (!afterDone.isAtRest) return `residual slide state after completion: ${JSON.stringify(afterDone)}`;
+
+  // 2. Mid-animation interruption via screen change (Log -> Now -> Log)
+  await clickNode(nextBtn(), 25);
+  if (gridSlideState().isAtRest) return 'expected slide active before tab-switch interruption';
+  setState({ tab: 'now' });
+  await sleep(20);
+  setState({ tab: 'log' });
+  await sleep(20);
+  const afterTab = gridSlideState();
+  if (!afterTab.isAtRest) return `grid left sliding/clipped after tab-switch interruption: ${JSON.stringify(afterTab)}`;
+
+  // 3. Mid-animation interruption via opening a sheet
+  await clickNode(prevBtn(), 25);
+  if (gridSlideState().isAtRest) return 'expected slide active before sheet-open interruption';
+  await clickNode(all((n) => n.attributes?.['data-log-eld-compare'] === '1', logPg())[0], 25);
+  const afterSheet = gridSlideState();
+  A.openSheet(null);
+  await sleep(30);
+  if (!afterSheet.isAtRest) return `grid left sliding/clipped after sheet-open interruption: ${JSON.stringify(afterSheet)}`;
+
+  // 4. Touch cancel mid-gesture never triggers slide or leaves offset
+  const gz = gridZone();
+  const mkTouch = (x, y) => ({ clientX: x, clientY: y, pageX: x, pageY: y, identifier: 0 });
+  fire(gz, 'touchstart', { target: gz, touches: [mkTouch(80, 200)], changedTouches: [mkTouch(80, 200)] });
+  fire(gz, 'touchmove', { target: gz, touches: [mkTouch(200, 200)], changedTouches: [mkTouch(200, 200)] });
+  fire(gz, 'touchcancel', { target: gz, touches: [], changedTouches: [mkTouch(200, 200)] });
+  await sleep(20);
+  const afterCancel = gridSlideState();
+  if (!afterCancel.isAtRest) return `touchcancel left grid offset/sliding: ${JSON.stringify(afterCancel)}`;
+
+  // 5. localStorage keys unchanged
+  const extraKeys = [...mem.keys()].filter((k) => !ALLOWED_KEYS.has(k));
+  if (extraKeys.length) return `unexpected localStorage keys after slidepatch: ${extraKeys.join(', ')}`;
   return true;
 });
 
