@@ -7348,9 +7348,12 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
       URL.revokeObjectURL = (u) => { revokedUrl = u; };
       globalThis.setTimeout = (fn) => { scheduled.push(fn); return 1; };
       const nowD = new Date();
-      const wantName = `clock14-${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, '0')}-${String(nowD.getDate()).padStart(2, '0')}.json`;
+      const ymd = `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, '0')}-${String(nowD.getDate()).padStart(2, '0')}`;
+      const wantName = `clock14-driver-${ymd}.json`;
       const gotName = A.downloadExport(S.getState());
       need(gotName === wantName, `downloadExport name expected ${wantName}, got ${gotName}`);
+      const anonName = A.downloadExport(S.getState(), '');
+      need(anonName === `clock14-${ymd}.json`, `downloadExport anonymous name expected clock14-${ymd}.json, got ${anonName}`);
       need(clicked, 'downloadExport did not click anchor');
       for (const fn of scheduled) fn();
       need(revokedUrl === createdUrl, `downloadExport did not revoke object URL (got ${revokedUrl})`);

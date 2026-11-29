@@ -3016,140 +3016,72 @@ html[data-theme="winddown"] {
 }
 
 /* ===================================================================================
-   DRIVERS1 / SPLASHART: MULTI-DRIVER STARTUP SPLASH, PIN KEYPAD, REGISTRATION & DRIVER CHROME
-   Splash uses Lorico's full-screen obsidian artwork with dark frosted lower-zone controls;
-   post-unlock driver chrome keeps 100% existing Day / Night / Wind-down design tokens.
+   NOPIN: 3s LAUNCH INTRO & SETTINGS DRIVER NAME CHROME
+   Sequence: pure black -> quick fade-in -> muted playsinline teaser video -> quick
+   fade-out to black -> Now. Graceful splash-art fallback on error/blocked autoplay.
    =================================================================================== */
-.splash-app {
-  position: relative;
-  min-height: 100vh;
-  min-height: 100dvh;
+.launch-intro {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+.launch-intro-video,
+.launch-intro-fallback {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease-out;
+}
+.launch-intro-video {
+  object-fit: contain;
+  background: #000000;
+}
+@media (max-aspect-ratio: 3/4) {
+  .launch-intro-video {
+    object-fit: cover;
+  }
+}
+.launch-intro-fallback {
   background-color: #020614;
   background-image: url('./splash-1080x1920.webp');
   background-position: top center;
   background-repeat: no-repeat;
   background-size: cover;
-  overflow-y: auto;
-  overflow-x: hidden;
-  -webkit-overflow-scrolling: touch;
-  /* Scoped obsidian palette over the dark splash artwork so Day / Night / Wind-down all read clearly */
-  color-scheme: dark;
-  --bg: #020614;
-  --panel: #0b1a3c;
-  --panel2: #11244d;
-  --surface-hi: #102352;
-  --line: rgba(145, 228, 255, 0.22);
-  --tick: #3c5f9e;
-  --text: #eef5fd;
-  --muted: #b0c4e0;
-  --link: #8fdcf4;
-  --accent: #5ccbea;
-  --accent-solid: #1857c8;
-  --on-accent: #ffffff;
-  --ring: #5ccbea;
-  --screen: rgba(6, 17, 46, 0.72);
-  --key-hi: rgba(14, 33, 76, 0.80);
-  --key-lo: rgba(6, 17, 46, 0.84);
-  --key-base: #020614;
-  --edge-hi: rgba(145, 228, 255, 0.14);
-  --drop: rgba(0, 4, 20, 0.62);
-  --glow: rgba(92, 203, 234, 0.5);
-  --good: #3ee08f;
-  --warn: #ffbd4a;
-  --bad: #ff6b6b;
-  --tint-warn: rgba(255, 189, 74, 0.18);
-  --tint-bad: rgba(255, 107, 107, 0.18);
-  --tint-accent: rgba(92, 203, 234, 0.14);
-  color: var(--text);
-}
-.splash-app[data-splash-view]:not([data-splash-view="picker"]) {
-  background-image: linear-gradient(180deg, rgba(2, 6, 20, 0.90) 0%, rgba(2, 6, 20, 0.96) 100%), url('./splash-1080x1920.webp');
 }
 @media (max-aspect-ratio: 1/2) {
-  .splash-app {
+  .launch-intro-fallback {
     background-image: url('./splash-1179x2556.webp');
   }
-  .splash-app[data-splash-view]:not([data-splash-view="picker"]) {
-    background-image: linear-gradient(180deg, rgba(2, 6, 20, 0.90) 0%, rgba(2, 6, 20, 0.96) 100%), url('./splash-1179x2556.webp');
-  }
 }
-.splash-shell {
-  width: 100%;
-  max-width: 460px;
-  min-height: 100%;
-  margin: 0 auto;
-  padding: 0 16px calc(clamp(16px, 2.8vh, 28px) + env(safe-area-inset-bottom));
-  padding: 0 16px calc(clamp(16px, 2.8dvh, 28px) + env(safe-area-inset-bottom));
-  display: flex;
-  flex-direction: column;
+.launch-intro.is-playing .launch-intro-video,
+.launch-intro.is-fallback .launch-intro-fallback {
+  opacity: 1;
 }
-.splash-picker {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-start;
-  /* Lower dark obsidian zone below the glowing horizon: ~58% on 9:16, ~50% on 19.5:9 */
-  padding-top: 58vh;
-  padding-top: 58dvh;
-  padding-bottom: 4px;
-}
-@media (max-aspect-ratio: 1/2) {
-  .splash-picker {
-    padding-top: 50vh;
-    padding-top: 50dvh;
-  }
-}
-.splash-body {
-  display: flex;
-  flex-direction: column;
-  gap: clamp(10px, 1.8vh, 14px);
-  gap: clamp(10px, 1.8dvh, 14px);
+.launch-intro.is-black-out .launch-intro-video,
+.launch-intro.is-black-out .launch-intro-fallback {
   opacity: 0;
-  animation: splash-fade-in 320ms var(--ease-enter) 80ms both;
+  transition: opacity 220ms ease-in;
 }
-.splash-sec-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 2px var(--s-8);
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  color: var(--muted);
+@media (prefers-reduced-motion: reduce) {
+  .launch-intro-video,
+  .launch-intro-fallback {
+    transition: none;
+  }
 }
-.splash-sec-head::before {
-  content: "";
-  width: 3px;
-  height: 12px;
-  border-radius: 2px;
-  background: var(--ring);
-  flex: none;
-  box-shadow: 0 0 6px var(--glow);
-}
-.driver-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-10);
-}
-.driver-tile {
-  width: 100%;
-  min-height: var(--ctl-lg);
-  padding: var(--s-12) var(--s-14);
-  border-radius: var(--r-16);
-  display: flex;
-  align-items: center;
-  gap: var(--s-12);
-  text-align: left;
-  background: rgba(6, 17, 46, 0.72);
-  border: 1px solid rgba(145, 228, 255, 0.22);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  box-shadow: inset 0 1px 0 var(--edge-hi), 0 8px 20px var(--drop);
-}
-.driver-tile.needs-setup {
-  border-color: color-mix(in srgb, var(--warn) 65%, rgba(145, 228, 255, 0.22));
-}
+
+/* ---- Settings header pill & editable Driver name card ---- */
 .driver-avatar {
   width: 44px;
   height: 44px;
@@ -3166,259 +3098,11 @@ html[data-theme="winddown"] {
   border: 2px solid var(--ring);
   box-shadow: 0 0 10px -2px var(--glow);
 }
-.driver-avatar-lg {
-  width: 56px;
-  height: 56px;
-  font-size: 20px;
-}
-.driver-avatar-sm {
-  width: 30px;
-  height: 30px;
-  font-size: 12px;
-  border-width: 1.5px;
-}
 .driver-avatar-xs {
   width: 24px;
   height: 24px;
   font-size: 12px;
   border-width: 1.5px;
-}
-.driver-tile-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.driver-tile-info b {
-  font-size: 18px;
-  font-weight: 800;
-  color: var(--text);
-  overflow-wrap: anywhere;
-}
-.driver-tile-trail {
-  flex: none;
-  color: var(--ring);
-  display: inline-flex;
-  align-items: center;
-}
-.driver-setup-tag {
-  flex: none;
-  padding: 4px 10px;
-  border-radius: var(--r-pill);
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: .03em;
-  color: var(--warn);
-  background: var(--tint-warn);
-  border: 1px solid var(--warn);
-  white-space: nowrap;
-}
-.splash-empty {
-  text-align: center;
-}
-.splash-app .card,
-.splash-app .splash-empty {
-  background: rgba(6, 17, 46, 0.72);
-  border: 1px solid rgba(145, 228, 255, 0.22);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  box-shadow: inset 0 1px 0 var(--edge-hi), 0 8px 20px var(--drop);
-}
-.splash-app .card.good {
-  border-color: color-mix(in srgb, var(--good) 50%, rgba(145, 228, 255, 0.22));
-}
-.splash-empty-title {
-  margin: 0 0 4px;
-  font-size: 17px;
-}
-.splash-add-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--s-8);
-}
-.splash-app .splash-add-btn:not(.primary) {
-  background: rgba(6, 17, 46, 0.72);
-  border: 1px solid rgba(145, 228, 255, 0.22);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  color: var(--text);
-  box-shadow: inset 0 1px 0 var(--edge-hi), 0 6px 16px var(--drop);
-}
-.splash-app .splash-add-btn.primary {
-  border: 1px solid rgba(145, 228, 255, 0.34);
-}
-.splash-app label input,
-.splash-app label select {
-  background: rgba(6, 17, 46, 0.72);
-  border: 1px solid rgba(145, 228, 255, 0.22);
-  color: var(--text);
-}
-.splash-app .modal {
-  background: #0b1a3c;
-  border: 1px solid rgba(145, 228, 255, 0.28);
-  color: var(--text);
-}
-
-/* ---- PIN / Registration / Recovery flows inside Splash ---- */
-.splash-flow {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-14);
-  padding-top: calc(clamp(12px, 2vh, 20px) + env(safe-area-inset-top));
-  padding-top: calc(clamp(12px, 2dvh, 20px) + env(safe-area-inset-top));
-  animation: splash-fade-in 220ms var(--ease-enter) both;
-}
-.splash-flow-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s-8);
-  min-height: var(--ctl-floor);
-}
-.splash-step-pill {
-  padding: 4px 10px;
-  border-radius: var(--r-pill);
-  border: 1px solid rgba(145, 228, 255, 0.22);
-  background: rgba(6, 17, 46, 0.72);
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--muted);
-}
-.splash-driver-banner {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: var(--s-6);
-  margin-top: 4px;
-}
-.splash-flow-title {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 800;
-  letter-spacing: -.01em;
-  line-height: 1.18;
-  color: var(--text);
-}
-.splash-form {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-12);
-}
-.splash-legacy-note {
-  font-size: 14px;
-}
-.splash-flow-foot {
-  display: flex;
-  justify-content: center;
-  margin-top: 4px;
-}
-.splash-forgot {
-  min-height: var(--ctl-floor);
-  padding: 0 var(--s-12);
-}
-
-/* ---- 4-dot PIN readout + 3x4 tactile keypad ---- */
-.pin-wrap {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--s-14);
-  width: 100%;
-}
-.pin-dots {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 18px;
-  padding: 8px 0;
-}
-.pin-dot {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  border: 2px solid var(--tick);
-  background: var(--screen);
-  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
-}
-.pin-dot.on {
-  border-color: var(--ring);
-  background: var(--ring);
-  box-shadow: 0 0 12px var(--glow);
-  transform: scale(1.08);
-}
-.pin-dots.is-shake {
-  animation: pin-shake 320ms ease-in-out both;
-}
-.pin-err {
-  width: 100%;
-  max-width: 312px;
-  text-align: center;
-}
-.pin-pad {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--s-10);
-  width: 100%;
-  max-width: 312px;
-}
-.pin-key {
-  min-height: 60px;
-  border-radius: var(--r-16);
-  font-size: 24px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  background: rgba(6, 17, 46, 0.72);
-  border: 1px solid rgba(145, 228, 255, 0.22);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  box-shadow: inset 0 1px 0 var(--edge-hi), 0 3px 0 var(--key-base), 0 6px 12px var(--drop);
-}
-.pin-key-util {
-  font-family: inherit;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--muted);
-}
-
-/* ---- Active driver strip on Now + Settings header & Driver card ---- */
-.driver-strip {
-  width: 100%;
-  min-height: var(--ctl-floor);
-  padding: 6px 12px 6px 8px;
-  border-radius: var(--r-14);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s-8);
-  background: linear-gradient(180deg, var(--surface-hi), var(--panel));
-  border: 1px solid color-mix(in srgb, var(--ring) 20%, var(--line));
-  box-shadow: inset 0 1px 0 var(--edge-hi), 0 2px 6px var(--drop);
-}
-.driver-strip-left {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-8);
-  min-width: 0;
-}
-.driver-strip-name {
-  font-size: 15px;
-  overflow-wrap: anywhere;
-}
-.driver-strip-act {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 13px;
-  font-weight: 800;
-  color: var(--link);
 }
 .settings-driver-pill {
   margin-left: auto;
@@ -3454,81 +3138,16 @@ html[data-theme="winddown"] {
   font-size: 18px;
   font-weight: 800;
 }
-.driver-card-actions {
+.driver-name-form {
   display: flex;
   flex-direction: column;
   gap: var(--s-8);
-  margin-top: var(--s-10);
-}
-.driver-subform {
-  margin-top: var(--s-10);
-  padding: var(--s-12);
-  border-radius: var(--r-12);
-  background: var(--screen);
-  border: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-8);
-}
-
-@keyframes splash-fade-in {
-  from { opacity: 0; transform: translate3d(0, 6px, 0); }
-  to { opacity: 1; transform: translate3d(0, 0, 0); }
-}
-@keyframes pin-shake {
-  0%, 100% { transform: translate3d(0, 0, 0); }
-  20%, 60% { transform: translate3d(-7px, 0, 0); }
-  40%, 80% { transform: translate3d(7px, 0, 0); }
-}
-
-@media (max-height: 700px) {
-  .splash-body { gap: 8px; }
-  .driver-list { gap: 8px; }
-  .driver-tile { min-height: 60px; padding: 10px 14px; }
-  .pin-key { min-height: 54px; font-size: 22px; }
-}
-@media (max-width: 360px) {
-  .splash-shell { padding-left: 12px; padding-right: 12px; }
-  .pin-pad { max-width: 288px; gap: var(--s-8); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .splash-body,
-  .splash-flow,
-  .pin-dots.is-shake {
-    animation: none;
-    opacity: 1;
-    transform: none;
-  }
-  .pin-dot { transition: none; }
 }
 
 /* ===================================================================================
-   Receptionfix additions: Stay unlocked, ELD refresh & staleness, Log scratchpad,
+   Receptionfix additions: ELD refresh & staleness, Log scratchpad,
    Email bug report, Settings backup nudge, iOS install warning, Inline clock override.
    =================================================================================== */
-.stay-pill {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 2px 8px;
-  border-radius: var(--r-pill);
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-  vertical-align: middle;
-  color: var(--muted);
-  background: var(--screen);
-  border: 1px solid var(--line);
-}
-.stay-pill.is-on {
-  color: var(--good);
-  border-color: var(--good);
-  background: color-mix(in srgb, var(--good) 14%, var(--screen));
-}
-.splash-stay-card label.check {
-  align-items: flex-start;
-  margin: 0;
-}
 .eld-shot-cta {
   margin: 6px 0 8px;
 }

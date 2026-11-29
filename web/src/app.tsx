@@ -26,13 +26,20 @@ import {
 } from '../../engine/src/index.ts';
 import {
   useStore, setState, useNow, allSegments, loggedSegments, toInput, fromInput, clock, clockFull, dur, hrs, STATUS_LABEL, STATUS_COLOR, segLabel as storeSegLabel, BREAK_NOTE, exportState, applySegmentEdit, adjustCurrentStart, absorbCurrentStart, placeEntry, dropCurrentPatch, type Absorbed, statusBeingLeft, readMinutesAgo, type AdjustStartProblem, sanitizeBreaks, breakNote, noteFits, MAX_BREAKS, type BreakPreset, isValidTimeZone, listedZone, zoneLabel, zoneShort, zonePair, screenTheme, TIME_ZONES, deviceTz, applyImportedState, draftResets, applyTheme, effectiveTheme, devicePrefersDark, chooseTheme, historyBasis, historyDays, cycleBasis, applyDayPatch, dayPatchOverflow, stamp, meaningfulGaps, statusTap, dayClosePatch, reopenDayPatch, dayCloseFor, dayCloseToday, currentRunStart, joinDisplayRows, applyEldSeed, synthesizeEldSeed, splitEstimateActive, cycleParamsOf, type EldClocks, readEldEntry, driftCheck, planDriftFill, compareDayTotals, loggedDayTotals, DRIFT_NOTE, type DriftComparison, type DriftFillPlan, type DriftDayWindow, type DayTotalsComparison, type DayTotalDiff, ELD_SEED_NOTE, latestLegalDeparture, smallestRestFix, whyLever, DEFAULT_TRIP, DEFAULT_SPLIT, DEFAULT_LOADCHECK, DEFAULT_WEEK_LOAD, DEFAULT_WEEK_PLAN, WEEK_MAX_LOADS, sanitizeWeekPlan, type State, type TripDraft, type SplitDraft, type LoadCheckDraft, type WeekPlanDraft, type WeekLoadDraft, type WeekHomeTarget, type Theme, nowMin, importProblem, INITIAL_STATE, getState, dateable, sanitizeDayCloses, sanitizeConfig, SIM_KEY,
-  useDrivers, getActiveDriverName, lockDriverSession, registerSessionHooks, setDriverGateBypassForTest, reloadVaultFromStorage, syncActiveUndoRaw,
-  STAY_UNLOCKED_SPLASH_MS, completeAutoUnlock, getStayUnlocked, isStayUnlockedEffective, getPendingAutoUnlockId, setStayUnlocked, getIosInstallNoteDismissed, dismissIosInstallNote,
+  useActiveDriver, getActiveDriverName, registerSessionHooks, setIntroBypassForTest, setDriverGateBypassForTest, isIntroBypassedForTest, reloadVaultFromStorage, syncActiveUndoRaw,
+  getIosInstallNoteDismissed, dismissIosInstallNote,
 } from './store.ts';
 import { driverFileSlug, driverInitials } from './drivers.ts';
-import { StartupSplash, ActiveDriverStrip, DriverSettingsCard, DisclosureModal, CLOCK14_DISCLAIMER_TEXT } from './driver-ui.tsx';
+import {
+  LaunchIntro, DriverSettingsCard, DisclosureModal, CLOCK14_DISCLAIMER_TEXT,
+  INTRO_VIDEO_SRC, INTRO_FADE_IN_DELAY_MS, INTRO_FADE_IN_MS, INTRO_FADE_OUT_MS, INTRO_HARD_TIMEOUT_MS,
+} from './driver-ui.tsx';
 import { EldGuideFlow } from './eldguides-ui.tsx';
-export { setDriverGateBypassForTest, reloadVaultFromStorage, lockDriverSession, STAY_UNLOCKED_SPLASH_MS, completeAutoUnlock, getStayUnlocked, isStayUnlockedEffective, getPendingAutoUnlockId, setStayUnlocked, getIosInstallNoteDismissed, dismissIosInstallNote };
+export {
+  setIntroBypassForTest, setDriverGateBypassForTest, reloadVaultFromStorage,
+  getIosInstallNoteDismissed, dismissIosInstallNote,
+  INTRO_VIDEO_SRC, INTRO_FADE_IN_DELAY_MS, INTRO_FADE_IN_MS, INTRO_FADE_OUT_MS, INTRO_HARD_TIMEOUT_MS,
+};
 import { clampDayStartMinute, safeRulesConfig, formatDayStartHM, dayStartWord } from './carrierday.ts';
 import {
   projectRecapVs34, defaultResetStart, wallMinuteInCarrierDay, fmtWallHM, parseIsoDay,
@@ -2577,7 +2584,7 @@ function WelcomeBackChip({ w, now }: { w: WelcomeBack; now: number }) {
   );
 }
 
-function NowTab({ s, now, ev, again, onExitPeek, driverName }: { s: State; now: number; ev: FullEvaluation; again: DriveAgain | null; onExitPeek: () => void; driverName: string }) {
+function NowTab({ s, now, ev, again, onExitPeek }: { s: State; now: number; ev: FullEvaluation; again: DriveAgain | null; onExitPeek: () => void }) {
   const warn = ev.shift.notes.filter((n) => n.startsWith('⚠'));
   const active = [ev.shift.exceptionKeys.adverse !== null ? 'Adverse conditions' : '', ev.shift.exceptionKeys.sixteen !== null ? '16-hour day' : ''].filter(Boolean);
   /** Today's day-close bookmark, when the day stands closed (patch 13; the store's one rule). */
@@ -2734,7 +2741,6 @@ function NowTab({ s, now, ev, again, onExitPeek, driverName }: { s: State; now: 
   }, [dayPhase]);
   return (
     <>
-      {!preview && driverName && <ActiveDriverStrip name={driverName} onSwitch={lockDriverSession} />}
       {drivingPeeked(s) && <button class="wide" onClick={onExitPeek}>‹ Back to the driving view</button>}
       {snap && !preview && <span class="pv-snapmark" aria-hidden="true" />}
       <CardSwitchCtx.Provider value={<NowCardSwitch value={s.nowCard} />}>
@@ -12683,9 +12689,9 @@ let testingUnlocked = false;
 export function setTestingUnlocked(v: boolean) { testingUnlocked = v; }
 
 function SettingsTab({
-  s, now, ev, driverId, driverName, stayUnlocked, driverCount,
+  s, now, ev, driverName,
 }: {
-  s: State; now: number; ev: FullEvaluation; driverId: string | null; driverName: string; stayUnlocked: boolean; driverCount: number;
+  s: State; now: number; ev: FullEvaluation; driverName: string;
 }) {
   const c = s.config;
   const [ioNote, setIoNote] = useState<string | null>(null);
@@ -12774,7 +12780,7 @@ function SettingsTab({
   };
   return (
     <>
-      <DriverSettingsCard driverId={driverId} driverName={driverName} stayUnlocked={stayUnlocked} driverCount={driverCount} />
+      <DriverSettingsCard driverName={driverName} />
       {/* D18 (audit): the one-release "Hours coming back has moved to Plan ›" row is retired. */}
       <Card title="Rules">
         <label>Cycle<Toggle options={[['70/8', '70 hr / 8 days'], ['60/7', '60 hr / 7 days']]} value={c.cycle} onChange={(v) => setC({ cycle: v })} /></label>
@@ -13170,63 +13176,46 @@ registerSessionHooks({
 });
 
 export function App() {
-  const drv = useDrivers();
+  const drv = useActiveDriver();
+  const [introDone, setIntroDone] = useState<boolean>(() => isIntroBypassedForTest() || prefersReducedMotion());
+  const showIntro = !introDone && !drv.introBypass && !prefersReducedMotion();
   const pendingGoRef = useRef<GoTarget | null>(null);
   // Request persistent storage silently once at boot (receptionfix Scope 4 item 16).
   useEffect(() => { requestPersistentStorage(); }, []);
-  // Brief splash artwork beat when stayUnlocked applies to a single driver, then land unlocked.
-  useEffect(() => {
-    if (!drv.gateOpen || !drv.pendingAutoUnlockId) return;
-    const delay = prefersReducedMotion() ? 20 : STAY_UNLOCKED_SPLASH_MS;
-    const id = setTimeout(() => { completeAutoUnlock(); }, delay);
-    return () => clearTimeout(id);
-  }, [drv.gateOpen, drv.pendingAutoUnlockId]);
-  // Capture home-screen shortcut (?go=…) once on mount and clean the address. If the startup
-  // splash gate is up, hold the shortcut until the driver unlocks (auto-unlock or PIN).
+  // Capture home-screen shortcut (?go=…) once on mount and clean the address. If the launch
+  // intro is playing, hold the shortcut until the intro ends or is tapped to skip.
   useEffect(() => {
     const go = readGo(typeof location !== 'undefined' ? location.search : '');
     if (go === null) return;
     try { window.history.replaceState(window.history.state, '', './'); } catch { /* ignore */ }
-    if (!drv.gateOpen) applyGo(go);
+    if (!showIntro) applyGo(go);
     else pendingGoRef.current = go;
   }, []);
   useEffect(() => {
-    if (!drv.gateOpen && pendingGoRef.current !== null) {
+    if (!showIntro && pendingGoRef.current !== null) {
       const go = pendingGoRef.current;
       pendingGoRef.current = null;
       applyGo(go);
     }
-  }, [drv.gateOpen]);
-  // While locked on the startup splash, keep the page theme synced to the device/stored preference.
+  }, [showIntro]);
+  // While the launch intro is up, keep the page theme synced so the first post-intro frame is right.
   useEffect(() => {
-    if (!drv.gateOpen) return;
+    if (!showIntro) return;
     applyTheme(effectiveTheme(getState(), devicePrefersDark()));
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onFlip = () => applyTheme(effectiveTheme(getState(), devicePrefersDark()));
     mq.addEventListener?.('change', onFlip);
     return () => mq.removeEventListener?.('change', onFlip);
-  }, [drv.gateOpen]);
+  }, [showIntro]);
 
-  if (drv.gateOpen) {
-    return <StartupSplash drivers={drv.drivers} stayUnlocked={drv.stayUnlocked} autoUnlockId={drv.pendingAutoUnlockId} />;
+  if (showIntro) {
+    return <LaunchIntro onDone={() => setIntroDone(true)} />;
   }
-  return (
-    <AppShell
-      key={drv.unlockedId ?? 'harness'}
-      driverId={drv.unlockedId}
-      driverName={drv.activeName}
-      stayUnlocked={drv.stayUnlocked}
-      driverCount={drv.drivers.length}
-    />
-  );
+  return <AppShell key={drv.activeId} driverName={drv.activeName} />;
 }
 
-function AppShell({
-  driverId, driverName, stayUnlocked, driverCount,
-}: {
-  driverId: string | null; driverName: string; stayUnlocked: boolean; driverCount: number;
-}) {
+function AppShell({ driverName }: { driverName: string }) {
   const rawState = useStore();
   const safeCfg = useMemo(() => safeRulesConfig(rawState.config), [rawState.config]);
   const s = useMemo(() => (safeCfg === rawState.config ? rawState : { ...rawState, config: safeCfg }), [rawState, safeCfg]);
@@ -13784,7 +13773,7 @@ function AppShell({
           {warnbox}
           {themeNoticeCard}
           <TabBoundary key="now" tab="now">
-            <NowTab s={s} now={now} ev={ev} again={again} driverName={driverName} onExitPeek={() => { setDrivingPeek(null); redraw((x) => x + 1); }} />
+            <NowTab s={s} now={now} ev={ev} again={again} onExitPeek={() => { setDrivingPeek(null); redraw((x) => x + 1); }} />
           </TabBoundary>
         </section>
         <section class={`page page-log${activeStripPanel === 'log' ? ' is-active' : ''}`} inert={activeStripPanel !== 'log'} aria-hidden={activeStripPanel !== 'log'}>
@@ -13816,7 +13805,7 @@ function AppShell({
         {themeNoticeCard}
         <Notices ev={ev} now={now} s={s} />
         <TabBoundary key="settings" tab="settings">
-          <SettingsTab s={s} now={now} ev={ev} driverId={driverId} driverName={driverName} stayUnlocked={stayUnlocked} driverCount={driverCount} />
+          <SettingsTab s={s} now={now} ev={ev} driverName={driverName} />
         </TabBoundary>
       </section>
       <section

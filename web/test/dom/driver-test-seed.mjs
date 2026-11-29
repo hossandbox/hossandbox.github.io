@@ -1,6 +1,7 @@
-// Shared Playwright test helper for real-browser lanes (drivers1).
-// Wraps any single-driver seed into a real multi-driver vault (with salted/hashed PIN '1234'
-// using the exact production hashing algorithm) and unlocks through the real Startup Splash UI.
+// Shared Playwright test helper for real-browser lanes (nopin).
+// Wraps any single-driver seed into a realistic multi-driver vault envelope (preserving legacy
+// salted/hashed PIN & recovery structure so real-browser lanes exercise lossless vault boot)
+// and skips the 3-second LaunchIntro via real tap-to-skip.
 import { createHash } from 'node:crypto';
 
 const HASH_ALG = 'sha256-2048';
@@ -29,8 +30,8 @@ const TEST_REC_2 = {
 };
 
 /**
- * Wrap a plain State seed (object or JSON string) into a drivers1 vault save with one
- * registered driver ("Driver 1", PIN "1234"). Preserves every top-level field verbatim.
+ * Wrap a plain State seed (object or JSON string) into a v1 vault save with one
+ * profile ("Driver 1", legacy PIN hash intact). Preserves every top-level field verbatim.
  */
 export function wrapDriverSeed(seedInput, name = 'Driver 1') {
   if (!seedInput) return null;
@@ -67,18 +68,19 @@ export function wrapDriverSeed(seedInput, name = 'Driver 1') {
 }
 
 /**
- * Unlock the first driver on the Startup Splash by tapping their tile and entering the 4-digit PIN
- * through the real on-screen keypad (no bypasses, exercises real production flow).
+ * Dismiss the 3-second LaunchIntro by tapping it (exercises the real tap-to-skip path).
+ * No-ops cleanly if reduced-motion already skipped the intro.
  */
-export async function unlockSplashInBrowser(page, pin = '1234') {
-  const tile = page.locator('[data-splash-screen="1"] button.driver-tile').first();
-  if (!(await tile.count())) return false;
-  await tile.click({ force: true });
-  await page.waitForSelector('[data-pin-pad="1"]', { timeout: 3000 });
-  for (const ch of pin) {
-    await page.locator(`[data-pin-pad="1"] button[data-pin-digit="${ch}"]`).click({ force: true });
+export async function skipIntroInBrowser(page) {
+  const intro = page.locator('[data-launch-intro="1"]');
+  if (await intro.count()) {
+    await intro.click({ force: true });
+    await page.waitForFunction(() => !document.querySelector('[data-launch-intro="1"]'), null, { timeout: 4000 });
+    await page.waitForTimeout(100);
+    return true;
   }
-  await page.waitForFunction(() => !document.querySelector('[data-splash-screen="1"]'), null, { timeout: 4000 });
-  await page.waitForTimeout(120);
-  return true;
+  return false;
 }
+
+/** Compatibility alias for existing browser suites (no PIN/picker gate exists in nopin). */
+export const unlockSplashInBrowser = skipIntroInBrowser;

@@ -2,11 +2,9 @@ import { useEffect, useState } from 'preact/hooks';
 import type { Segment, RulesConfig, DutyStatus, TripInput, TripPlan, TripStrategy, FullEvaluation } from '../../engine/src/index.ts';
 import { DEFAULT_CONFIG, normalize, carrierDayStart, nextCarrierDayStart, dayLabel, evaluate, minutesOf, LIMITS, planTrip, planTripAll, pruneHistory, driveAgainAt, TRIP_STRATEGIES } from '../../engine/src/index.ts';
 import {
-  type HashedSecret, type RecoveryItem, type RecoveryInput,
-  MIN_RECOVERY_QUESTIONS,
-  createHashedSecret, verifyHashedSecret, createRecoveryItem, verifyRecoveryAnswers,
-  isValidPin, isValidHashedSecret, isValidRecoveryItem,
-  sanitizeDriverName, makeDriverId,
+  type HashedSecret, type RecoveryItem,
+  DEFAULT_DRIVER_NAME,
+  sanitizeDriverName,
 } from './drivers.ts';
 
 /**
@@ -604,7 +602,7 @@ function parseSavedObj(rawObj: unknown): State {
   } catch { return INITIAL_STATE; }
 }
 
-/* ============================================================ Multi-driver vault (drivers1) */
+/* ============================================================ Driver profile & lossless multi-profile vault (nopin) */
 
 /** Persisted per-driver state slice (omits transient navigation / dialog flags). */
 export type DriverStateData = Omit<State, 'tab' | 'speakAskOpen'>;
@@ -621,28 +619,17 @@ export interface DriverProfile {
   data: DriverStateData;
   undoRaw: string | null;
   simRaw: string | null;
+  [extra: string]: unknown;
 }
 
 export interface DriverVault {
   v: 1;
   activeId: string | null;
   order: string[];
-  profiles: Record<string, DriverProfile>;
-  /** Additive device-level opt-in (receptionfix): skip PIN on cold launch ONLY when exactly one driver is registered. */
-  stayUnlocked?: boolean;
+  /** Active profile is a live DriverProfile; parked profiles stay raw/byte-preserved until multi-driver returns. */
+  profiles: Record<string, DriverProfile | Record<string, unknown>>;
   /** Additive device-level one-time dismissal for iOS Safari non-standalone home-screen warning. */
   iosInstallNoteDismissed?: boolean;
-}
-
-/** Public summary for UI rendering — never exposes PIN/recovery hashes or another driver's logs. */
-export interface DriverSummary {
-  id: string;
-  name: string;
-  needsSetup: boolean;
-  migrated: boolean;
-  isLastActive: boolean;
-  recoveryQuestions: { qId: string; question: string }[];
-  disclaimerAcked: boolean;
 }
 
 export interface DriverSessionHooks {
@@ -676,60 +663,58 @@ function extractDriverData(s: State): DriverStateData {
   };
 }
 
-function emptyVault(): DriverVault {
-  return { v: 1, activeId: null, order: [], profiles: {} };
-}
-
-function sanitizeVault(raw: unknown): DriverVault | null {
-  if (!isObj(raw) || raw.v !== 1 || !isObj(raw.profiles)) return null;
-  const profiles: Record<string, DriverProfile> = {};
-  const rawOrder = Array.isArray(raw.order) ? raw.order : Object.keys(raw.profiles);
-  const rawProfileKeys = Object.keys(raw.profiles);
-  const order: string[] = [];
-  const seen = new Set<string>();
-  let droppedProfile = false;
-  for (const idVal of rawOrder) {
-    if (typeof idVal !== 'string' || !idVal.trim() || seen.has(idVal)) { droppedProfile = true; continue; }
-    const pRaw = (raw.profiles as Record<string, unknown>)[idVal];
-    if (!isObj(pRaw)) { droppedProfile = true; continue; }
-    const name = typeof pRaw.name === 'string' ? sanitizeDriverName(pRaw.name) : '';
-    if (!name) { droppedProfile = true; continue; }
-    const pin = isValidHashedSecret(pRaw.pin) ? pRaw.pin : null;
-    const recovery = Array.isArray(pRaw.recovery) ? pRaw.recovery.filter(isValidRecoveryItem) : [];
-    const migrated = pRaw.migrated === true;
-    const needsSetup = pRaw.needsSetup === true || pin === null || recovery.length < MIN_RECOVERY_QUESTIONS;
-    const dataState = parseSavedObj(pRaw.data);
-    profiles[idVal] = {
-      id: idVal,
-      name,
-      createdAt: typeof pRaw.createdAt === 'number' && Number.isFinite(pRaw.createdAt) ? pRaw.createdAt : Date.now(),
-      disclaimerAckedAt: typeof pRaw.disclaimerAckedAt === 'number' && Number.isFinite(pRaw.disclaimerAckedAt) ? pRaw.disclaimerAckedAt : (dataState.disclaimerAcked ? Date.now() : null),
-      pin,
-      recovery,
-      needsSetup,
-      migrated,
-      data: extractDriverData(dataState),
-      undoRaw: typeof pRaw.undoRaw === 'string' ? pRaw.undoRaw : null,
-      simRaw: typeof pRaw.simRaw === 'string' ? pRaw.simRaw : null,
-    };
-    order.push(idVal);
-    seen.add(idVal);
-  }
-  const activeId = typeof raw.activeId === 'string' && profiles[raw.activeId] ? raw.activeId : (order[0] ?? null);
-  // B2 (receptionfix2): stayUnlocked is valid ONLY on an intact single-driver vault.
-  // If any malformed profile was dropped or the vault had 2+ profiles, clear stayUnlocked so
-  // partial corruption can never silently re-arm no-PIN auto-unlock.
-  const keepStayUnlocked = raw.stayUnlocked === true && !droppedProfile && order.length === 1 && rawProfileKeys.length === 1;
+function makeDefaultProfile(
+  data: DriverStateData,
+  opts?: { id?: string; name?: string; migrated?: boolean; undoRaw?: string | null; simRaw?: string | null },
+): DriverProfile {
+  const nowTs = Date.now();
   return {
-    v: 1,
-    activeId,
-    order,
-    profiles,
-    ...(keepStayUnlocked ? { stayUnlocked: true } : {}),
-    ...(raw.iosInstallNoteDismissed === true ? { iosInstallNoteDismissed: true } : {}),
+    id: opts?.id ?? 'driver-1',
+    name: opts?.name ?? DEFAULT_DRIVER_NAME,
+    createdAt: nowTs,
+    disclaimerAckedAt: data.disclaimerAcked ? nowTs : null,
+    pin: null,
+    recovery: [],
+    needsSetup: false,
+    migrated: opts?.migrated ?? false,
+    data,
+    undoRaw: opts?.undoRaw ?? null,
+    simRaw: opts?.simRaw ?? null,
   };
 }
 
+function makeSingleProfileVault(
+  st: State,
+  opts?: { id?: string; name?: string; migrated?: boolean; undoRaw?: string | null; simRaw?: string | null; iosInstallNoteDismissed?: boolean },
+): DriverVault {
+  const id = opts?.id ?? 'driver-1';
+  const prof = makeDefaultProfile(extractDriverData(st), { ...opts, id });
+  return {
+    v: 1,
+    activeId: id,
+    order: [id],
+    profiles: { [id]: prof },
+    ...(opts?.iosInstallNoteDismissed === true ? { iosInstallNoteDismissed: true } : {}),
+  };
+}
+
+function getActiveProfileRecord(v: DriverVault): DriverProfile | null {
+  if (!v.activeId) return null;
+  const p = v.profiles[v.activeId];
+  return isObj(p) ? (p as DriverProfile) : null;
+}
+
+/**
+ * Lossless boot from `hos-sandbox-v1` (with `hos-sandbox-v1-backup` fallback):
+ *  - Multi-profile envelope: picks `activeId` (or `lastUnlockedId` if recorded), otherwise the
+ *    first valid profile in `order`. Opens directly on that profile with zero PIN gate.
+ *    Every OTHER profile in `__drivers.profiles` is kept untouched/byte-preserved on disk
+ *    (never deleted, merged, or re-serialized through a sanitizer).
+ *  - Legacy single-profile save (no `__drivers`): loads with zero change to data and default
+ *    profile name `"Driver"`.
+ *  - Fresh install: returns `INITIAL_STATE` with an in-memory default `"Driver"` profile
+ *    (writes nothing to storage until the user acts).
+ */
 function bootFromStorage(): { state: State; vault: DriverVault } {
   try {
     let raw = localStorage.getItem(KEY);
@@ -737,88 +722,145 @@ function bootFromStorage(): { state: State; vault: DriverVault } {
       const bak = localStorage.getItem(BACKUP_KEY);
       raw = usableSave(bak) ? bak : null;
     }
-    if (!raw) return { state: INITIAL_STATE, vault: emptyVault() };
+    if (!raw) {
+      return { state: INITIAL_STATE, vault: makeSingleProfileVault(INITIAL_STATE) };
+    }
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const topState = parseSavedObj(parsed);
-    if ('__drivers' in parsed) {
-      const v = sanitizeVault(parsed.__drivers);
-      if (v) {
-        if (v.activeId && v.profiles[v.activeId]) {
-          // Keep active driver profile synced with the freshest top-level write.
-          v.profiles[v.activeId].data = extractDriverData(topState);
-          // Adopt live undo/sim keys if present on disk (e.g. cold kill or seeded test),
-          // never overwriting an already-stashed copy when live keys were cleared on lock.
-          try {
-            const liveUndo = localStorage.getItem(UNDO_STORAGE_KEY);
-            if (liveUndo !== null) v.profiles[v.activeId].undoRaw = liveUndo;
-          } catch { /* ignore */ }
-          try {
-            if (topState.nowOverride !== null) {
-              const liveSim = localStorage.getItem(SIM_KEY);
-              if (liveSim !== null) v.profiles[v.activeId].simRaw = liveSim;
-            } else {
-              v.profiles[v.activeId].simRaw = null;
+
+    if ('__drivers' in parsed && isObj(parsed.__drivers)) {
+      const rawVault = parsed.__drivers as Record<string, unknown>;
+      if (rawVault.v === 1 && isObj(rawVault.profiles)) {
+        const rawProfiles = rawVault.profiles as Record<string, unknown>;
+        const rawOrder = Array.isArray(rawVault.order) ? rawVault.order : Object.keys(rawProfiles);
+        const order: string[] = [];
+        const seen = new Set<string>();
+        for (const idVal of rawOrder) {
+          if (typeof idVal !== 'string' || !idVal.trim() || seen.has(idVal)) continue;
+          if (!(idVal in rawProfiles)) continue;
+          order.push(idVal);
+          seen.add(idVal);
+        }
+
+        // Pick active profile = most recently unlocked (`activeId` / `lastUnlockedId`), else first profile.
+        let activeId: string | null = null;
+        let pickedRecordedActive = false;
+        if (typeof rawVault.activeId === 'string' && isObj(rawProfiles[rawVault.activeId])) {
+          activeId = rawVault.activeId;
+          pickedRecordedActive = true;
+        } else if (typeof rawVault.lastUnlockedId === 'string' && isObj(rawProfiles[rawVault.lastUnlockedId])) {
+          activeId = rawVault.lastUnlockedId;
+          pickedRecordedActive = true;
+        } else {
+          activeId =
+            order.find((id) => isObj(rawProfiles[id]))
+            ?? Object.keys(rawProfiles).find((id) => isObj(rawProfiles[id]))
+            ?? null;
+        }
+
+        if (activeId && isObj(rawProfiles[activeId])) {
+          if (!seen.has(activeId)) {
+            order.unshift(activeId);
+            seen.add(activeId);
+          }
+          // Preserve EVERY non-active profile object verbatim so JSON.stringify emits byte-identical output.
+          const profiles: Record<string, DriverProfile | Record<string, unknown>> = {};
+          for (const k of Object.keys(rawProfiles)) {
+            if (k !== activeId) {
+              profiles[k] = rawProfiles[k] as Record<string, unknown>;
             }
-          } catch { /* ignore */ }
-          return { state: topState, vault: v };
+          }
+
+          const pRaw = rawProfiles[activeId] as Record<string, unknown>;
+          const activeState = isObj(pRaw.data) ? parseSavedObj(pRaw.data) : topState;
+          const activeName = typeof pRaw.name === 'string' && sanitizeDriverName(pRaw.name)
+            ? sanitizeDriverName(pRaw.name)
+            : DEFAULT_DRIVER_NAME;
+
+          let undoRaw: string | null = typeof pRaw.undoRaw === 'string' ? pRaw.undoRaw : null;
+          let simRaw: string | null = typeof pRaw.simRaw === 'string' ? pRaw.simRaw : null;
+
+          if (pickedRecordedActive) {
+            try {
+              const liveUndo = localStorage.getItem(UNDO_STORAGE_KEY);
+              if (liveUndo !== null) undoRaw = liveUndo;
+              else if (undoRaw !== null) localStorage.setItem(UNDO_STORAGE_KEY, undoRaw);
+            } catch { /* ignore */ }
+            try {
+              if (activeState.nowOverride !== null) {
+                const liveSim = localStorage.getItem(SIM_KEY);
+                if (liveSim !== null) simRaw = liveSim;
+                else if (simRaw !== null) localStorage.setItem(SIM_KEY, simRaw);
+              } else {
+                simRaw = null;
+              }
+            } catch { /* ignore */ }
+          } else {
+            try {
+              if (undoRaw !== null) localStorage.setItem(UNDO_STORAGE_KEY, undoRaw);
+            } catch { /* ignore */ }
+            try {
+              if (activeState.nowOverride !== null && simRaw !== null) localStorage.setItem(SIM_KEY, simRaw);
+            } catch { /* ignore */ }
+          }
+
+          const activeProf: DriverProfile = {
+            ...pRaw,
+            id: activeId,
+            name: activeName,
+            createdAt: typeof pRaw.createdAt === 'number' && Number.isFinite(pRaw.createdAt) ? pRaw.createdAt : Date.now(),
+            disclaimerAckedAt: typeof pRaw.disclaimerAckedAt === 'number' && Number.isFinite(pRaw.disclaimerAckedAt)
+              ? pRaw.disclaimerAckedAt
+              : (activeState.disclaimerAcked ? Date.now() : null),
+            pin: (pRaw.pin as HashedSecret | null) ?? null,
+            recovery: Array.isArray(pRaw.recovery) ? (pRaw.recovery as RecoveryItem[]) : [],
+            needsSetup: pRaw.needsSetup === true,
+            migrated: pRaw.migrated === true,
+            data: extractDriverData(activeState),
+            undoRaw,
+            simRaw,
+          };
+          profiles[activeId] = activeProf;
+
+          const v: DriverVault = {
+            v: 1,
+            activeId,
+            order,
+            profiles,
+            ...(rawVault.iosInstallNoteDismissed === true ? { iosInstallNoteDismissed: true } : {}),
+          };
+          return { state: activeState, vault: v };
         }
-        if (v.order.length > 0) {
-          v.activeId = v.order[0];
-          const s0 = parseSavedObj(v.profiles[v.activeId].data);
-          return { state: s0, vault: v };
-        }
-        return { state: INITIAL_STATE, vault: v };
+
+        // Valid v1 envelope with zero profiles: open directly on default profile.
+        return {
+          state: topState,
+          vault: makeSingleProfileVault(topState, {
+            iosInstallNoteDismissed: rawVault.iosInstallNoteDismissed === true,
+          }),
+        };
       }
     }
-    // Legacy single-driver save (pre-drivers1): migrate automatically into the first driver
-    // with zero data loss, flagged needsSetup=true so the user is guided to set PIN + recovery.
+
+    // Legacy single-driver save (no `__drivers`): load directly with zero change to data.
     let undoRaw: string | null = null;
     try { undoRaw = localStorage.getItem(UNDO_STORAGE_KEY); } catch { undoRaw = null; }
     let simRaw: string | null = null;
     try { simRaw = topState.nowOverride !== null ? localStorage.getItem(SIM_KEY) : null; } catch { simRaw = null; }
-    const legacyId = 'driver-1';
-    const profile: DriverProfile = {
-      id: legacyId,
-      name: 'Driver 1',
-      createdAt: Date.now(),
-      disclaimerAckedAt: topState.disclaimerAcked ? Date.now() : null,
-      pin: null,
-      recovery: [],
-      needsSetup: true,
-      migrated: true,
-      data: extractDriverData(topState),
-      undoRaw,
-      simRaw,
-    };
     return {
       state: topState,
-      vault: { v: 1, activeId: legacyId, order: [legacyId], profiles: { [legacyId]: profile } },
+      vault: makeSingleProfileVault(topState, { migrated: true, undoRaw, simRaw }),
     };
   } catch {
-    return { state: INITIAL_STATE, vault: emptyVault() };
+    return { state: INITIAL_STATE, vault: makeSingleProfileVault(INITIAL_STATE) };
   }
-}
-
-/** Brief splash artwork moment (ms) before landing unlocked when stayUnlocked applies to a solo driver. */
-export const STAY_UNLOCKED_SPLASH_MS = 420;
-
-function computePendingAutoUnlock(v: DriverVault): string | null {
-  if (v.stayUnlocked !== true || v.order.length !== 1) return null;
-  const soloId = v.order[0];
-  const prof = v.profiles[soloId];
-  if (!prof || prof.needsSetup || !prof.pin) return null;
-  return soloId;
 }
 
 const booted = bootFromStorage();
 let state: State = booted.state;
 let vault: DriverVault = booted.vault;
-/** In-memory only: NEVER persisted so cold launch gates unless stayUnlocked applies to a single driver. */
-let unlockedDriverId: string | null = null;
-/** Cold-launch solo-driver auto-unlock target (cleared on unlock or explicit Switch driver lock). */
-let pendingAutoUnlockId: string | null = computePendingAutoUnlock(vault);
-/** Test-harness only bypass for pre-existing post-login DOM/SSR unit suites. Never set in production. */
-let driverGateBypassForTest = false;
+/** Test-harness only bypass for pre-existing post-intro DOM/SSR unit suites. Never set in production. */
+let introBypassForTest = false;
 let sessionHooks: DriverSessionHooks | null = null;
 const subs = new Set<() => void>();
 const driverSubs = new Set<() => void>();
@@ -829,43 +871,17 @@ export function registerSessionHooks(hooks: DriverSessionHooks) {
   sessionHooks = hooks;
 }
 
-/** Test-harness only: bypasses the startup splash gate for post-login unit tests. Never called by app code. */
-export function setDriverGateBypassForTest(bypass: boolean) {
-  driverGateBypassForTest = bypass;
+/** Test-harness only: bypasses the 3s launch intro for post-intro unit DOM/SSR suites. Never called by app code. */
+export function setIntroBypassForTest(bypass: boolean) {
+  introBypassForTest = bypass;
   driverSubs.forEach((f) => f());
 }
 
-export function isDriverGateOpen(): boolean {
-  return !driverGateBypassForTest && unlockedDriverId === null;
-}
+/** Compatibility alias for existing unit DOM/SSR suites that call setDriverGateBypassForTest(true). */
+export const setDriverGateBypassForTest = setIntroBypassForTest;
 
-export function getUnlockedDriverId(): string | null {
-  return unlockedDriverId;
-}
-
-export function getStayUnlocked(): boolean {
-  return vault.stayUnlocked === true;
-}
-
-export function isStayUnlockedEffective(): boolean {
-  return computePendingAutoUnlock(vault) !== null;
-}
-
-export function getPendingAutoUnlockId(): string | null {
-  return driverGateBypassForTest ? null : pendingAutoUnlockId;
-}
-
-/** Finish a cold-launch stayUnlocked solo-driver transition after the brief splash artwork beat. */
-export function completeAutoUnlock(): boolean {
-  const id = pendingAutoUnlockId;
-  if (!id || computePendingAutoUnlock(vault) !== id) {
-    pendingAutoUnlockId = null;
-    notifyDrivers();
-    return false;
-  }
-  pendingAutoUnlockId = null;
-  activateDriverProfile(id);
-  return true;
+export function isIntroBypassedForTest(): boolean {
+  return introBypassForTest;
 }
 
 export function getIosInstallNoteDismissed(): boolean {
@@ -874,61 +890,41 @@ export function getIosInstallNoteDismissed(): boolean {
 
 export function dismissIosInstallNote(): void {
   vault.iosInstallNoteDismissed = true;
-  if (unlockedDriverId !== null || driverGateBypassForTest) {
-    setState({ iosInstallNoteDismissed: true });
-  } else {
-    state = { ...state, iosInstallNoteDismissed: true };
-    if (vault.activeId && vault.profiles[vault.activeId]) {
-      vault.profiles[vault.activeId].data = extractDriverData(state);
-    }
-    persistNow(state);
-    subs.forEach((f) => f());
-  }
+  setState({ iosInstallNoteDismissed: true });
   notifyDrivers();
 }
 
+export function getActiveDriverId(): string {
+  return vault.activeId ?? 'driver-1';
+}
+
 export function getActiveDriverName(): string {
-  const id = unlockedDriverId ?? (driverGateBypassForTest ? vault.activeId : null);
-  if (!id) return '';
-  return vault.profiles[id]?.name ?? '';
+  const prof = getActiveProfileRecord(vault);
+  const clean = prof && typeof prof.name === 'string' ? sanitizeDriverName(prof.name) : '';
+  return clean || DEFAULT_DRIVER_NAME;
 }
 
-export function getDriverSummaries(): DriverSummary[] {
-  return vault.order
-    .map((id) => vault.profiles[id])
-    .filter((p): p is DriverProfile => !!p)
-    .map((p) => ({
-      id: p.id,
-      name: p.name,
-      needsSetup: p.needsSetup,
-      migrated: p.migrated,
-      isLastActive: vault.activeId === p.id,
-      recoveryQuestions: p.recovery.map((r) => ({ qId: r.qId, question: r.question })),
-      disclaimerAcked: p.data.disclaimerAcked,
-    }));
-}
-
-export function useDrivers(): {
-  gateOpen: boolean;
-  unlockedId: string | null;
+export function useActiveDriver(): {
+  activeId: string;
   activeName: string;
-  drivers: DriverSummary[];
-  stayUnlocked: boolean;
-  pendingAutoUnlockId: string | null;
+  introBypass: boolean;
 } {
+  const snapId = getActiveDriverId();
+  const snapName = getActiveDriverName();
+  const snapBypass = introBypassForTest;
   const [, force] = useState(0);
   useEffect(() => {
     const f = () => force((x) => x + 1);
     driverSubs.add(f);
+    if (getActiveDriverId() !== snapId || getActiveDriverName() !== snapName || introBypassForTest !== snapBypass) {
+      force((x) => x + 1);
+    }
     return () => { driverSubs.delete(f); };
   }, []);
   return {
-    gateOpen: isDriverGateOpen(),
-    unlockedId: unlockedDriverId,
+    activeId: getActiveDriverId(),
     activeName: getActiveDriverName(),
-    drivers: getDriverSummaries(),
-    stayUnlocked: getStayUnlocked(),
-    pendingAutoUnlockId: getPendingAutoUnlockId(),
+    introBypass: introBypassForTest,
   };
 }
 
@@ -948,484 +944,45 @@ function persistNow(st: State) {
   } catch { /* storage blocked or full: keep UI in sync with in-memory state */ }
 }
 
-function stashCurrentProfileRuntime() {
-  const id = vault.activeId;
-  if (!id || !vault.profiles[id]) return;
-  const prof = vault.profiles[id];
-  prof.data = extractDriverData(state);
-  if (sessionHooks) {
-    prof.undoRaw = sessionHooks.readUndoRaw();
-  }
-  try {
-    prof.simRaw = state.nowOverride !== null ? localStorage.getItem(SIM_KEY) : null;
-  } catch { /* ignore */ }
-}
-
-function activateDriverProfile(id: string) {
-  const target = vault.profiles[id];
-  if (!target) return;
-  if (unlockedDriverId !== null && vault.activeId === unlockedDriverId && vault.activeId !== id && vault.profiles[vault.activeId]) {
-    stashCurrentProfileRuntime();
-  }
-  sessionHooks?.onSessionReset();
-  vault.activeId = id;
-  state = parseSavedObj(target.data);
-  state.tab = 'now';
-  state.speakAskOpen = false;
-  unlockedDriverId = id;
-  // Swap per-driver undo & sim quarantine keys cleanly so zero state bleeds across drivers.
-  if (sessionHooks) {
-    sessionHooks.writeUndoRaw(target.undoRaw);
-  }
-  try {
-    if (state.nowOverride !== null && target.simRaw) localStorage.setItem(SIM_KEY, target.simRaw);
-    else localStorage.removeItem(SIM_KEY);
-  } catch { /* ignore */ }
-  persistNow(state);
-  applyTheme(effectiveTheme(state, devicePrefersDark()));
-  subs.forEach((f) => f());
-  notifyDrivers();
-}
-
-/** Keep the active driver profile's stashed undo synced on every live undo write so swipe-away relaunches preserve pending undo. */
+/** Keep the active driver profile's stashed undo synced on every live undo write so relaunches preserve pending undo. */
 export function syncActiveUndoRaw(raw: string | null) {
-  const id = unlockedDriverId ?? (driverGateBypassForTest ? vault.activeId : null);
-  if (!id || vault.activeId !== id || !vault.profiles[id]) return;
-  if (vault.profiles[id].undoRaw === raw) return;
-  vault.profiles[id].undoRaw = raw;
+  const prof = getActiveProfileRecord(vault);
+  if (!prof) return;
+  if (prof.undoRaw === raw) return;
+  prof.undoRaw = raw;
   persistNow(state);
 }
 
-/* ---- In-memory per-driver brute-force cooldown (PIN & recovery) ---- */
-export const AUTH_COOLDOWN_MISSES = 5;
-export const AUTH_COOLDOWN_BASE_MS = 30_000;
-const AUTH_COOLDOWN_MAX_MS = 30 * 60_000;
-
-interface AuthCooldownEntry {
-  misses: number;
-  lockedUntil: number;
-}
-
-type AuthChannel = 'pin' | 'recovery';
-const authCooldowns = new Map<string, AuthCooldownEntry>();
-
-function authCooldownKey(driverId: string, channel: AuthChannel): string {
-  return `${channel}:${driverId}`;
-}
-
-/** Human-readable wait time for cooldown copy (honest, plain seconds/minutes). */
-export function formatCooldownWait(ms: number): string {
-  const sec = Math.max(1, Math.ceil(ms / 1000));
-  if (sec <= 90) return `${sec} ${sec === 1 ? 'second' : 'seconds'}`;
-  const min = Math.floor(sec / 60);
-  const rem = sec % 60;
-  if (rem === 0) return `${min} ${min === 1 ? 'minute' : 'minutes'}`;
-  return `${min}m ${rem}s`;
-}
-
-function getAuthCooldownRemainingMs(driverId: string, channel: AuthChannel): number {
-  const entry = authCooldowns.get(authCooldownKey(driverId, channel));
-  if (!entry || entry.lockedUntil <= 0) return 0;
-  return Math.max(0, entry.lockedUntil - Date.now());
-}
-
-export function getPinCooldownRemainingMs(driverId: string): number {
-  return getAuthCooldownRemainingMs(driverId, 'pin');
-}
-
-export function getRecoveryCooldownRemainingMs(driverId: string): number {
-  return getAuthCooldownRemainingMs(driverId, 'recovery');
-}
-
-function recordAuthMiss(driverId: string, channel: AuthChannel): number {
-  const key = authCooldownKey(driverId, channel);
-  const cur = authCooldowns.get(key) ?? { misses: 0, lockedUntil: 0 };
-  const misses = cur.misses + 1;
-  let cooldownMs = 0;
-  let lockedUntil = 0;
-  if (misses >= AUTH_COOLDOWN_MISSES) {
-    cooldownMs = Math.min(AUTH_COOLDOWN_MAX_MS, AUTH_COOLDOWN_BASE_MS * Math.pow(2, misses - AUTH_COOLDOWN_MISSES));
-    lockedUntil = Date.now() + cooldownMs;
-  }
-  authCooldowns.set(key, { misses, lockedUntil });
-  return cooldownMs;
-}
-
-function clearAuthCooldown(driverId: string, channel?: AuthChannel) {
-  if (channel) {
-    authCooldowns.delete(authCooldownKey(driverId, channel));
-  } else {
-    authCooldowns.delete(authCooldownKey(driverId, 'pin'));
-    authCooldowns.delete(authCooldownKey(driverId, 'recovery'));
-  }
-}
-
-/** Lock the current session and return to the startup splash + driver picker (zero data bleed). */
-export function lockDriverSession() {
-  if (unlockedDriverId !== null && vault.activeId === unlockedDriverId && vault.profiles[vault.activeId]) {
-    stashCurrentProfileRuntime();
-    persistNow(state);
-  }
-  unlockedDriverId = null;
-  pendingAutoUnlockId = null;
-  sessionHooks?.writeUndoRaw(null);
-  try { localStorage.removeItem(SIM_KEY); } catch { /* ignore */ }
-  sessionHooks?.onSessionReset();
-  notifyDrivers();
-}
-
-/** Re-read storage as if the app were cold-launched (honors stayUnlocked for a single driver, else gates on splash). */
+/** Re-read storage as if the app were cold-launched (resets transient UI session hooks and adopts active profile). */
 export function reloadVaultFromStorage() {
   const next = bootFromStorage();
   state = next.state;
   vault = next.vault;
-  unlockedDriverId = null;
-  pendingAutoUnlockId = computePendingAutoUnlock(vault);
-  authCooldowns.clear();
+  const prof = getActiveProfileRecord(vault);
   sessionHooks?.onSessionReset();
+  if (sessionHooks) {
+    sessionHooks.writeUndoRaw(prof?.undoRaw ?? null);
+  }
   subs.forEach((f) => f());
   notifyDrivers();
 }
 
-export type DriverActionResult = { ok: true; id?: string } | { ok: false; error: string; cooldownMs?: number };
+export type DriverActionResult = { ok: true; id?: string } | { ok: false; error: string };
 
-function nameTakenByOther(name: string, excludeId?: string): boolean {
-  const low = name.toLowerCase();
-  return vault.order.some((id) => id !== excludeId && vault.profiles[id]?.name.toLowerCase() === low);
-}
-
-function validateRecoveryInputs(inputs: RecoveryInput[]): string | null {
-  if (!Array.isArray(inputs) || inputs.length < MIN_RECOVERY_QUESTIONS) {
-    return `Choose at least ${MIN_RECOVERY_QUESTIONS} reminder questions.`;
-  }
-  const seen = new Set<string>();
-  for (const item of inputs) {
-    if (!item.qId || !item.question) return 'Choose a reminder question.';
-    if (seen.has(item.qId)) return 'Pick two different reminder questions.';
-    seen.add(item.qId);
-    if (!item.answer || !item.answer.trim()) return 'Enter an answer for each reminder question.';
-  }
-  return null;
-}
-
-/** Register a brand-new driver profile: requires unique name, disclosure acceptance, 4-digit PIN, and 2 recovery questions. */
-export function registerDriver(input: {
-  name: string;
-  pin: string;
-  recovery: RecoveryInput[];
-  disclaimerAcked: boolean;
-  stayUnlocked?: boolean;
-}): DriverActionResult {
-  const name = sanitizeDriverName(input.name);
-  if (!name) return { ok: false, error: 'Enter a driver name.' };
-  if (nameTakenByOther(name)) return { ok: false, error: `There is already a driver named "${name}" on this phone.` };
-  if (input.disclaimerAcked !== true) return { ok: false, error: 'Read and accept the Clock 14 notice before continuing.' };
-  if (!isValidPin(input.pin)) return { ok: false, error: 'PIN must be exactly 4 digits.' };
-  const recErr = validateRecoveryInputs(input.recovery);
-  if (recErr) return { ok: false, error: recErr };
-
-  if (unlockedDriverId !== null && vault.activeId === unlockedDriverId && vault.profiles[vault.activeId]) {
-    stashCurrentProfileRuntime();
-  }
-
-  const id = makeDriverId();
-  const nowTs = Date.now();
-  const freshState: State = {
-    ...INITIAL_STATE,
-    config: { ...DEFAULT_CONFIG, timeZone: deviceTz },
-    trip: { ...DEFAULT_TRIP },
-    split: { ...DEFAULT_SPLIT },
-    loadCheck: { ...DEFAULT_LOADCHECK },
-    weekPlan: { ...DEFAULT_WEEK_PLAN, loads: [] },
-    breakPresets: DEFAULT_BREAKS.map((b) => ({ ...b })),
-    disclaimerAcked: true,
-    nowCard: 'timeline',
-  };
-  vault.profiles[id] = {
-    id,
-    name,
-    createdAt: nowTs,
-    disclaimerAckedAt: nowTs,
-    pin: createHashedSecret(input.pin),
-    recovery: input.recovery.map(createRecoveryItem),
-    needsSetup: false,
-    migrated: false,
-    data: extractDriverData(freshState),
-    undoRaw: null,
-    simRaw: null,
-  };
-  vault.order.push(id);
-  if (vault.order.length > 1) {
-    // B2 (receptionfix2): reaching 2+ drivers clears stayUnlocked on disk so it cannot silently re-arm later.
-    delete vault.stayUnlocked;
-  } else if (input.stayUnlocked === true) {
-    vault.stayUnlocked = true;
-  }
-  pendingAutoUnlockId = null;
-  activateDriverProfile(id);
-  return { ok: true, id };
-}
-
-/** Finish upgrading a migrated legacy single-driver profile: sets name, hashed PIN, and recovery while preserving 100% of existing data. */
-export function completeLegacyDriverSetup(driverId: string, input: {
-  name: string;
-  pin: string;
-  recovery: RecoveryInput[];
-  disclaimerAcked: boolean;
-  stayUnlocked?: boolean;
-}): DriverActionResult {
-  const prof = vault.profiles[driverId];
-  if (!prof) return { ok: false, error: 'Driver profile not found.' };
-  const name = sanitizeDriverName(input.name);
-  if (!name) return { ok: false, error: 'Enter a driver name.' };
-  if (nameTakenByOther(name, driverId)) return { ok: false, error: `There is already a driver named "${name}" on this phone.` };
-  if (!prof.data.disclaimerAcked && input.disclaimerAcked !== true) {
-    return { ok: false, error: 'Read and accept the Clock 14 notice before continuing.' };
-  }
-  if (!isValidPin(input.pin)) return { ok: false, error: 'PIN must be exactly 4 digits.' };
-  const recErr = validateRecoveryInputs(input.recovery);
-  if (recErr) return { ok: false, error: recErr };
-
-  prof.name = name;
-  prof.pin = createHashedSecret(input.pin);
-  prof.recovery = input.recovery.map(createRecoveryItem);
-  prof.needsSetup = false;
-  prof.data.disclaimerAcked = true;
-  if (!prof.disclaimerAckedAt) prof.disclaimerAckedAt = Date.now();
-  if (vault.order.length > 1) {
-    // B2 (receptionfix2): reaching 2+ drivers clears stayUnlocked on disk.
-    delete vault.stayUnlocked;
-  } else if (input.stayUnlocked === true) {
-    vault.stayUnlocked = true;
-  }
-  pendingAutoUnlockId = null;
-  // Legacy undo was already captured at boot in bootFromStorage(); never read live UNDO_KEY
-  // here because another driver may have been active before a cold restart.
-  activateDriverProfile(driverId);
-  return { ok: true, id: driverId };
-}
-
-/**
- * Shared PIN check for sensitive in-session driver actions (N2: receptionfix2).
- * Enforces the same per-driver escalating `pin` cooldown as unlockDriverWithPin:
- * refuses during cooldown, refuses malformed input without recording a miss,
- * records misses on wrong PINs, and clears the PIN cooldown on success.
- */
-function verifyDriverPinWithCooldown(
-  driverId: string,
-  prof: DriverProfile,
-  currentPin: string | undefined,
-  missingMsg = 'Enter your 4-digit PIN.',
-): DriverActionResult | null {
-  if (!prof.pin) return { ok: false, error: 'Driver not found.' };
-  const waitMs = getAuthCooldownRemainingMs(driverId, 'pin');
-  if (waitMs > 0) {
-    return {
-      ok: false,
-      error: `Too many wrong PINs. Wait ${formatCooldownWait(waitMs)} before trying again.`,
-      cooldownMs: waitMs,
-    };
-  }
-  if (!currentPin || !isValidPin(currentPin)) {
-    return { ok: false, error: missingMsg };
-  }
-  if (!verifyHashedSecret(currentPin, prof.pin)) {
-    const cooldownMs = recordAuthMiss(driverId, 'pin');
-    if (cooldownMs > 0) {
-      return {
-        ok: false,
-        error: `Too many wrong PINs. Wait ${formatCooldownWait(cooldownMs)} before trying again.`,
-        cooldownMs,
-      };
-    }
-    return { ok: false, error: 'Current PIN is wrong.' };
-  }
-  clearAuthCooldown(driverId, 'pin');
-  return null;
-}
-
-/**
- * Enable or disable device-level Stay unlocked (receptionfix).
- * Enabling is a security-reducing action and ALWAYS requires verifying the driver's 4-digit PIN,
- * and is refused at the store level unless exactly one driver is on the phone (B2).
- * Disabling never requires a PIN.
- */
-export function setStayUnlocked(driverId: string, enabled: boolean, currentPin?: string): DriverActionResult {
-  if (!enabled) {
-    delete vault.stayUnlocked;
-    pendingAutoUnlockId = null;
-    persistNow(state);
-    notifyDrivers();
-    return { ok: true, id: driverId };
-  }
-  if (vault.order.length !== 1) {
-    return { ok: false, error: 'Stay unlocked turns off while more than one driver is on this phone.' };
-  }
-  const prof = vault.profiles[driverId];
-  if (!prof || !prof.pin || prof.needsSetup) return { ok: false, error: 'Driver not found.' };
-  const pinErr = verifyDriverPinWithCooldown(driverId, prof, currentPin, 'Enter your 4-digit PIN to turn on Stay unlocked.');
-  if (pinErr) return pinErr;
-  vault.stayUnlocked = true;
-  persistNow(state);
-  notifyDrivers();
-  return { ok: true, id: driverId };
-}
-
-/** Verify a driver's 4-digit PIN and unlock their profile. Wrong PIN changes nothing; 5 misses trigger an escalating cooldown. */
-export function unlockDriverWithPin(driverId: string, pin: string): DriverActionResult {
-  const prof = vault.profiles[driverId];
-  if (!prof) return { ok: false, error: 'Driver not found.' };
-  if (prof.needsSetup || !prof.pin) return { ok: false, error: 'Finish setting up this driver first.' };
-  const waitMs = getAuthCooldownRemainingMs(driverId, 'pin');
-  if (waitMs > 0) {
-    return {
-      ok: false,
-      error: `Too many wrong PINs. Wait ${formatCooldownWait(waitMs)} before trying again.`,
-      cooldownMs: waitMs,
-    };
-  }
-  if (!isValidPin(pin) || !verifyHashedSecret(pin, prof.pin)) {
-    const cooldownMs = recordAuthMiss(driverId, 'pin');
-    if (cooldownMs > 0) {
-      return {
-        ok: false,
-        error: `Too many wrong PINs. Wait ${formatCooldownWait(cooldownMs)} before trying again.`,
-        cooldownMs,
-      };
-    }
-    return { ok: false, error: 'Wrong PIN. Try again, or tap Forgot PIN below.' };
-  }
-  clearAuthCooldown(driverId);
-  activateDriverProfile(driverId);
-  return { ok: true, id: driverId };
-}
-
-/** Check a driver's reminder question answers without changing state yet (step 1 of Forgot PIN). */
-export function checkDriverRecoveryAnswers(driverId: string, answers: string[]): DriverActionResult {
-  const prof = vault.profiles[driverId];
-  if (!prof) return { ok: false, error: 'Driver not found.' };
-  const waitMs = getAuthCooldownRemainingMs(driverId, 'recovery');
-  if (waitMs > 0) {
-    return {
-      ok: false,
-      error: `Too many wrong answers. Wait ${formatCooldownWait(waitMs)} before trying again.`,
-      cooldownMs: waitMs,
-    };
-  }
-  if (!verifyRecoveryAnswers(answers, prof.recovery)) {
-    const cooldownMs = recordAuthMiss(driverId, 'recovery');
-    if (cooldownMs > 0) {
-      return {
-        ok: false,
-        error: `Too many wrong answers. Wait ${formatCooldownWait(cooldownMs)} before trying again.`,
-        cooldownMs,
-      };
-    }
-    return { ok: false, error: "Those answers don't match what you saved. Check spelling and try again." };
-  }
-  clearAuthCooldown(driverId, 'recovery');
-  return { ok: true, id: driverId };
-}
-
-/** Reset a driver's PIN after answering their reminder questions, then unlock their profile. */
-export function resetDriverPinWithRecovery(driverId: string, answers: string[], newPin: string): DriverActionResult {
-  const prof = vault.profiles[driverId];
-  if (!prof) return { ok: false, error: 'Driver not found.' };
-  const waitMs = getAuthCooldownRemainingMs(driverId, 'recovery');
-  if (waitMs > 0) {
-    return {
-      ok: false,
-      error: `Too many wrong answers. Wait ${formatCooldownWait(waitMs)} before trying again.`,
-      cooldownMs: waitMs,
-    };
-  }
-  if (!verifyRecoveryAnswers(answers, prof.recovery)) {
-    const cooldownMs = recordAuthMiss(driverId, 'recovery');
-    if (cooldownMs > 0) {
-      return {
-        ok: false,
-        error: `Too many wrong answers. Wait ${formatCooldownWait(cooldownMs)} before trying again.`,
-        cooldownMs,
-      };
-    }
-    return { ok: false, error: "Those answers don't match what you saved." };
-  }
-  if (!isValidPin(newPin)) return { ok: false, error: 'PIN must be exactly 4 digits.' };
-  clearAuthCooldown(driverId);
-  prof.pin = createHashedSecret(newPin);
-  prof.needsSetup = false;
-  activateDriverProfile(driverId);
-  return { ok: true, id: driverId };
-}
-
-/** Change the signed-in driver's PIN after confirming their current PIN (shares per-driver PIN cooldown). */
-export function changeDriverPin(driverId: string, currentPin: string, newPin: string): DriverActionResult {
-  const prof = vault.profiles[driverId];
-  if (!prof || !prof.pin) return { ok: false, error: 'Driver not found.' };
-  const pinErr = verifyDriverPinWithCooldown(driverId, prof, currentPin, 'Enter your current 4-digit PIN.');
-  if (pinErr) return pinErr;
-  if (!isValidPin(newPin)) return { ok: false, error: 'New PIN must be exactly 4 digits.' };
-  prof.pin = createHashedSecret(newPin);
-  persistNow(state);
-  notifyDrivers();
-  return { ok: true, id: driverId };
-}
-
-/** Rename the signed-in driver. */
-export function renameDriver(driverId: string, newName: string): DriverActionResult {
-  const prof = vault.profiles[driverId];
-  if (!prof) return { ok: false, error: 'Driver not found.' };
+/** Edit the active profile's display name (no PIN required; never touches parked profiles). */
+export function renameActiveDriver(newName: string): DriverActionResult {
   const name = sanitizeDriverName(newName);
   if (!name) return { ok: false, error: 'Enter a driver name.' };
-  if (nameTakenByOther(name, driverId)) return { ok: false, error: `There is already a driver named "${name}" on this phone.` };
-  prof.name = name;
-  persistNow(state);
-  notifyDrivers();
-  return { ok: true, id: driverId };
-}
-
-/** Update the signed-in driver's reminder questions after verifying their current PIN (shares per-driver PIN cooldown). */
-export function updateDriverRecovery(driverId: string, currentPin: string, recovery: RecoveryInput[]): DriverActionResult {
-  const prof = vault.profiles[driverId];
-  if (!prof || !prof.pin) return { ok: false, error: 'Driver not found.' };
-  const pinErr = verifyDriverPinWithCooldown(driverId, prof, currentPin, 'Enter your current 4-digit PIN.');
-  if (pinErr) return pinErr;
-  const recErr = validateRecoveryInputs(recovery);
-  if (recErr) return { ok: false, error: recErr };
-  prof.recovery = recovery.map(createRecoveryItem);
-  persistNow(state);
-  notifyDrivers();
-  return { ok: true, id: driverId };
-}
-
-/** Permanently delete ONE driver profile (after verifying their PIN with cooldown) and lock back to the splash. Other drivers stay untouched. */
-export function removeDriverProfile(driverId: string, currentPin: string): DriverActionResult {
-  const prof = vault.profiles[driverId];
-  if (!prof) return { ok: false, error: 'Driver not found.' };
-  if (prof.pin) {
-    const pinErr = verifyDriverPinWithCooldown(driverId, prof, currentPin, 'Enter your 4-digit PIN to remove this driver.');
-    if (pinErr) return pinErr;
-  }
-  clearAuthCooldown(driverId);
-  delete vault.profiles[driverId];
-  vault.order = vault.order.filter((id) => id !== driverId);
-  unlockedDriverId = null;
-  pendingAutoUnlockId = null;
-  if (vault.order.length === 0) delete vault.stayUnlocked;
-  sessionHooks?.writeUndoRaw(null);
-  try { localStorage.removeItem(SIM_KEY); } catch { /* ignore */ }
-  sessionHooks?.onSessionReset();
-  if (vault.order.length > 0) {
-    vault.activeId = vault.order[0];
-    state = parseSavedObj(vault.profiles[vault.activeId].data);
+  let prof = getActiveProfileRecord(vault);
+  if (!prof) {
+    vault = makeSingleProfileVault(state, { name });
+    prof = getActiveProfileRecord(vault)!;
   } else {
-    vault.activeId = null;
-    state = INITIAL_STATE;
+    prof.name = name;
   }
   persistNow(state);
-  subs.forEach((f) => f());
   notifyDrivers();
-  return { ok: true };
+  return { ok: true, id: prof.id };
 }
 
 /**
@@ -1468,12 +1025,16 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
     capturedSimRaw = snapshotSimRecord(state);
   }
   state = { ...state, ...p };
-  if (vault.activeId && vault.profiles[vault.activeId]) {
-    vault.profiles[vault.activeId].data = extractDriverData(state);
+  const activeProf = getActiveProfileRecord(vault);
+  if (activeProf) {
+    activeProf.data = extractDriverData(state);
+    if (state.disclaimerAcked && !activeProf.disclaimerAckedAt) {
+      activeProf.disclaimerAckedAt = Date.now();
+    }
     if (capturedSimRaw !== undefined) {
-      vault.profiles[vault.activeId].simRaw = capturedSimRaw;
+      activeProf.simRaw = capturedSimRaw;
     } else if (state.nowOverride === null) {
-      vault.profiles[vault.activeId].simRaw = null;
+      activeProf.simRaw = null;
     }
   }
   // Autosave, with the save being replaced kept as the last-known-good copy: if the new write is
@@ -1610,8 +1171,13 @@ export function subscribe(f: () => void): () => void {
   return () => { subs.delete(f); };
 }
 export function useStore(): State {
+  const snap = state;
   const [, tick] = useState(0);
-  useEffect(() => subscribe(() => tick((n) => n + 1)), []);
+  useEffect(() => {
+    const unsub = subscribe(() => tick((n) => n + 1));
+    if (state !== snap) tick((n) => n + 1);
+    return unsub;
+  }, []);
   return state;
 }
 
