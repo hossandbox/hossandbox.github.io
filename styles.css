@@ -3016,9 +3016,10 @@ html[data-theme="winddown"] {
 }
 
 /* ===================================================================================
-   NOPIN: 3s LAUNCH INTRO & SETTINGS DRIVER NAME CHROME
+   NOPIN / STARTUP: 2.5s LAUNCH INTRO & SETTINGS DRIVER NAME CHROME
    Sequence: pure black -> quick fade-in -> muted playsinline teaser video -> quick
-   fade-out to black -> Now. Graceful splash-art fallback on error/blocked autoplay.
+   fade-out to deep navy (#06112e -> #050e26, matching the navy .app ground) -> Now.
+   Graceful splash-art fallback on error/blocked autoplay.
    =================================================================================== */
 .launch-intro {
   position: fixed;
@@ -3068,6 +3069,10 @@ html[data-theme="winddown"] {
 .launch-intro.is-playing .launch-intro-video,
 .launch-intro.is-fallback .launch-intro-fallback {
   opacity: 1;
+}
+.launch-intro.is-black-out {
+  background-color: #06112e;
+  background-image: linear-gradient(180deg, #06112e 0%, #050e26 100%);
 }
 .launch-intro.is-black-out .launch-intro-video,
 .launch-intro.is-black-out .launch-intro-fallback {
