@@ -517,7 +517,7 @@ await section(async () => {
   await p.ctx.close();
 });
 
-/* ---------------- No-PIN 3s Launch Intro, one-time disclosure, Settings driver name, P1/P2, C1 (real browser) ---------------- */
+/* ---------------- No-PIN 2.5s Launch Intro, one-time disclosure, Settings driver name, P1/P2, C1 (real browser) ---------------- */
 await section(async () => {
   const ctx = await browser.newContext({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, serviceWorkers: 'block' });
   await ctx.addInitScript((t) => { const D = Date; const off = t - D.now(); class F extends D { constructor(...a) { if (a.length) super(...a); else super(D.now() + off); } static now() { return D.now() + off; } } globalThis.Date = F; }, NOW_MS);

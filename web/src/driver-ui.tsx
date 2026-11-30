@@ -11,14 +11,16 @@ import { renameActiveDriver } from './store.ts';
 export const CLOCK14_DISCLAIMER_TEXT =
   "Clock 14 — HOS What-If Planner. It is not an ELD, is not FMCSA-registered, and does not replace your record of duty status. Your official log and your carrier's ELD govern. Rules: 49 CFR 395.1(b)(1), (g), (o), 395.3; FMCSA HOS FAQ (Nov 2020). Property-carrying, US interstate drivers only — no passenger, Canada, Alaska or oilfield rules.";
 
-/** Launch intro timing constants (nopin). */
+/** Launch intro timing constants (introtrim: 2.5s total; fade-to-black completes at 2.5s). */
 export const INTRO_VIDEO_SRC = './intro-3s.mp4';
+export const INTRO_DURATION_MS = 2500;
 export const INTRO_FADE_IN_DELAY_MS = 60;
 export const INTRO_FADE_IN_MS = 220;
 export const INTRO_FADE_OUT_MS = 220;
+export const INTRO_FADE_OUT_START_MS = INTRO_DURATION_MS - INTRO_FADE_OUT_MS;
 export const INTRO_STALL_FALLBACK_MS = 1200;
 export const INTRO_FALLBACK_HOLD_MS = 900;
-export const INTRO_HARD_TIMEOUT_MS = 3500;
+export const INTRO_HARD_TIMEOUT_MS = 3000;
 
 export type IntroPhase = 'black-in' | 'playing' | 'fallback' | 'black-out';
 
@@ -48,9 +50,9 @@ export function DisclosureModal({ onAccept, closing = false }: { onAccept: () =>
 }
 
 /**
- * Full-screen 3-second cold-launch teaser intro (nopin).
- * Sequence: BLACK → quick fade IN → muted playsinline autoplay video → quick fade back to BLACK → Now.
- * Tap anywhere skips immediately. Hard 3.5s safety timeout guarantees the user never stalls on black;
+ * Full-screen 2.5-second cold-launch teaser intro (introtrim).
+ * Sequence: BLACK → quick fade IN → muted playsinline autoplay video → quick fade back to BLACK completing at 2.5s → Now.
+ * Tap anywhere skips immediately. Hard 3.0s safety timeout (+500ms margin) guarantees the user never stalls on black;
  * video error or blocked autoplay falls back gracefully to static splash art; reduced motion skips video.
  */
 export function LaunchIntro({ onDone }: { onDone: () => void }) {
@@ -111,11 +113,28 @@ export function LaunchIntro({ onDone }: { onDone: () => void }) {
     }, INTRO_FADE_OUT_MS);
   };
 
+  const scheduleFadeOut = (elapsed: number): boolean => {
+    const t = timersRef.current;
+    if (doneRef.current || phaseRef.current === 'black-out') return true;
+    if (t.fadeOut !== null) return false;
+    const fadeOutWait = Math.max(0, INTRO_FADE_OUT_START_MS - elapsed);
+    if (fadeOutWait === 0) {
+      startBlackOut();
+      return true;
+    }
+    t.fadeOut = setTimeout(() => {
+      t.fadeOut = null;
+      startBlackOut();
+    }, fadeOutWait);
+    return false;
+  };
+
   const enterPlaying = () => {
     if (doneRef.current || phaseRef.current !== 'black-in') return;
     const t = timersRef.current;
     if (t.stall !== null) { clearTimeout(t.stall); t.stall = null; }
     const elapsed = Date.now() - mountedAtRef.current;
+    if (scheduleFadeOut(elapsed)) return;
     const wait = Math.max(0, INTRO_FADE_IN_DELAY_MS - elapsed);
     if (wait === 0) {
       setPhaseSync('playing');
@@ -135,12 +154,15 @@ export function LaunchIntro({ onDone }: { onDone: () => void }) {
     const t = timersRef.current;
     if (t.fadeIn !== null) { clearTimeout(t.fadeIn); t.fadeIn = null; }
     if (t.stall !== null) { clearTimeout(t.stall); t.stall = null; }
+    if (t.fadeOut !== null) { clearTimeout(t.fadeOut); t.fadeOut = null; }
     setFailed(true);
     setPhaseSync('fallback');
+    const elapsed = Date.now() - mountedAtRef.current;
+    const hold = Math.min(INTRO_FALLBACK_HOLD_MS, Math.max(0, INTRO_FADE_OUT_START_MS - elapsed));
     t.fadeOut = setTimeout(() => {
       t.fadeOut = null;
       startBlackOut();
-    }, INTRO_FALLBACK_HOLD_MS);
+    }, hold);
   };
 
   useEffect(() => {
@@ -223,6 +245,12 @@ export function LaunchIntro({ onDone }: { onDone: () => void }) {
           disableRemotePlayback
           aria-hidden="true"
           onPlaying={enterPlaying}
+          onTimeUpdate={(e) => {
+            const v = e.currentTarget as HTMLVideoElement | null;
+            if (v && Number.isFinite(v.currentTime) && v.currentTime * 1000 >= INTRO_FADE_OUT_START_MS) {
+              startBlackOut();
+            }
+          }}
           onEnded={startBlackOut}
           onError={enterFallback}
         />

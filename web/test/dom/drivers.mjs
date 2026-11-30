@@ -193,8 +193,8 @@ const pin = async (name, fn) => {
 render(h(App, {}), root);
 await sleep(15);
 
-/* ---- DR1 (converted): Fresh launch renders 3s LaunchIntro (black -> video), zero PIN/picker UI, and SW/CSS asset contract ---- */
-await pin('DR1. fresh launch: 3s LaunchIntro starts black then fades in muted playsinline video, zero driver picker/PIN UI, and valid CSS/SW precache for intro-3s.mp4', async () => {
+/* ---- DR1 (converted): Fresh launch renders 2.5s LaunchIntro (black -> video), zero PIN/picker UI, and SW/CSS asset contract ---- */
+await pin('DR1. fresh launch: 2.5s LaunchIntro starts black then fades in muted playsinline video, zero driver picker/PIN UI, and valid CSS/SW precache for intro-3s.mp4', async () => {
   const { existsSync, readFileSync } = await import('node:fs');
   const intro0 = all((n) => n.attributes?.['data-launch-intro'] === '1')[0];
   const phase0 = intro0?.attributes?.['data-intro-phase'];
@@ -403,7 +403,7 @@ await pin('DR7. stashed undo & sim quarantine restoration: active profile stashe
 });
 
 /* ---- DR8 (converted): Intro video error -> graceful splash-art fallback -> black-out -> Now; hard safety timeout never stalls ---- */
-await pin('DR8. intro safety: video error falls back to splash art and lands on Now; hard timeout (~3.5s) guarantees Now even when video stalls silently', async () => {
+await pin('DR8. intro safety: video error falls back to splash art and lands on Now; hard timeout (3.0s, +500ms margin over 2.5s intro) guarantees Now even when video stalls silently', async () => {
   const env = makeTwoProfileEnvelope({ activeId: 'drv-elena' });
   mem.clear();
   mem.set('hos-sandbox-v1', JSON.stringify(env));
@@ -419,8 +419,12 @@ await pin('DR8. intro safety: video error falls back to splash art and lands on 
   await sleep(1250);
   const landedAfterFallback = all((n) => n.attributes?.['data-launch-intro'] === '1').length === 0
     && all((n) => n.localName === 'section' && /\bpage-now\b/.test(n.attributes?.class ?? '') && /\bis-active\b/.test(n.attributes?.class ?? '')).length === 1;
-  return (fbPhase === 'fallback' && hasFallbackEl && noVideoEl && landedAfterFallback && A.INTRO_HARD_TIMEOUT_MS === 3500)
-    || JSON.stringify({ fbPhase, hasFallbackEl, noVideoEl, landedAfterFallback, hardTimeout: A.INTRO_HARD_TIMEOUT_MS });
+  return (fbPhase === 'fallback' && hasFallbackEl && noVideoEl && landedAfterFallback
+    && A.INTRO_DURATION_MS === 2500 && A.INTRO_FADE_OUT_START_MS === 2280 && A.INTRO_HARD_TIMEOUT_MS === 3000)
+    || JSON.stringify({
+      fbPhase, hasFallbackEl, noVideoEl, landedAfterFallback,
+      duration: A.INTRO_DURATION_MS, fadeOutStart: A.INTRO_FADE_OUT_START_MS, hardTimeout: A.INTRO_HARD_TIMEOUT_MS,
+    });
 });
 
 /* ---- DR9 (converted): Keyboard skip (Enter/Space/Escape) & prefers-reduced-motion never plays video ---- */

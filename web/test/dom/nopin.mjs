@@ -163,9 +163,17 @@ await pin('NP1. fresh install reaches Now with NO PIN step, NO picker, NO recove
     || JSON.stringify({ onNow, dlgGone, noSwitchOrAdd, name: getActiveDriverName() });
 });
 
-/* ---- NP2: Intro plays in exact order (black -> video -> black -> Now) AND tap during intro lands on Now immediately ---- */
-await pin('NP2. intro sequence (black -> video -> black -> Now) and immediate tap-to-skip to Now', async () => {
-  // Part A: natural sequence black-in -> playing -> black-out -> Now (on already-acked state).
+/* ---- NP2: Intro plays in exact order (black -> video -> black -> Now), completes fade-to-black at 2.5s, AND tap during intro lands on Now immediately ---- */
+await pin('NP2. intro sequence (black -> video -> black -> Now), 2.5s fade-to-black completion, and immediate tap-to-skip to Now', async () => {
+  // Verify exact timing constants: 2.5s total intro, unchanged fade-in, fade-out completing at 2.5s, 3.0s hard timeout (+500ms margin).
+  const timingConstsOk = A.INTRO_DURATION_MS === 2500
+    && A.INTRO_FADE_IN_DELAY_MS === 60
+    && A.INTRO_FADE_IN_MS === 220
+    && A.INTRO_FADE_OUT_MS === 220
+    && A.INTRO_FADE_OUT_START_MS === 2280
+    && A.INTRO_HARD_TIMEOUT_MS === 3000;
+
+  // Part A: natural sequence black-in -> playing -> black-out -> Now via video ended (on already-acked state).
   await remount();
   const intro0 = all((n) => n.attributes?.['data-launch-intro'] === '1')[0];
   const phase0 = intro0?.attributes?.['data-intro-phase'];
@@ -189,8 +197,21 @@ await pin('NP2. intro sequence (black -> video -> black -> Now) and immediate ta
   const introAfterTap = all((n) => n.attributes?.['data-launch-intro'] === '1').length;
   const nowAfterTap = all((n) => n.localName === 'section' && /\bpage-now\b/.test(n.attributes?.class ?? '') && /\bis-active\b/.test(n.attributes?.class ?? '')).length;
 
+  // Part C: scheduled 2.5s end without manual 'ended' event (still playing at ~2.15s, black-out at ~2.35s, Now by ~2.58s).
+  await remount();
+  await sleep(80);
+  const timerPhaseStart = all((n) => n.attributes?.['data-launch-intro'] === '1')[0]?.attributes?.['data-intro-phase'];
+  await sleep(2050); // ~2145ms total: still playing, fade-out has not started yet (starts at 2280ms)
+  const timerPhaseMid = all((n) => n.attributes?.['data-launch-intro'] === '1')[0]?.attributes?.['data-intro-phase'];
+  await sleep(200); // ~2345ms total: inside black-out fade (2280ms..2500ms)
+  const timerPhaseFadeOut = all((n) => n.attributes?.['data-launch-intro'] === '1')[0]?.attributes?.['data-intro-phase'];
+  await sleep(230); // ~2575ms total: fade-to-black completed at 2.5s -> landed on Now
+  const introAfterTimer = all((n) => n.attributes?.['data-launch-intro'] === '1').length;
+  const nowAfterTimer = all((n) => n.localName === 'section' && /\bpage-now\b/.test(n.attributes?.class ?? '') && /\bis-active\b/.test(n.attributes?.class ?? '')).length;
+
   return (
-    phase0 === 'black-in'
+    timingConstsOk
+    && phase0 === 'black-in'
     && nowBeforeEnd === 0
     && phase1 === 'playing'
     && phase2 === 'black-out'
@@ -199,7 +220,16 @@ await pin('NP2. intro sequence (black -> video -> black -> Now) and immediate ta
     && wasPlaying
     && introAfterTap === 0
     && nowAfterTap === 1
-  ) || JSON.stringify({ phase0, nowBeforeEnd, phase1, phase2, introAfterEnd, nowAfterEnd, wasPlaying, introAfterTap, nowAfterTap });
+    && timerPhaseStart === 'playing'
+    && timerPhaseMid === 'playing'
+    && timerPhaseFadeOut === 'black-out'
+    && introAfterTimer === 0
+    && nowAfterTimer === 1
+  ) || JSON.stringify({
+    timingConstsOk, phase0, nowBeforeEnd, phase1, phase2, introAfterEnd, nowAfterEnd,
+    wasPlaying, introAfterTap, nowAfterTap,
+    timerPhaseStart, timerPhaseMid, timerPhaseFadeOut, introAfterTimer, nowAfterTimer,
+  });
 });
 
 /* ---- NP3: Lossless 2-profile migration — opens expected active profile AND keeps other profile byte-identical ---- */

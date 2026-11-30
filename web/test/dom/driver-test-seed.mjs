@@ -1,7 +1,7 @@
 // Shared Playwright test helper for real-browser lanes (nopin).
 // Wraps any single-driver seed into a realistic multi-driver vault envelope (preserving legacy
 // salted/hashed PIN & recovery structure so real-browser lanes exercise lossless vault boot)
-// and skips the 3-second LaunchIntro via real tap-to-skip.
+// and skips the 2.5-second LaunchIntro via real tap-to-skip.
 import { createHash } from 'node:crypto';
 
 const HASH_ALG = 'sha256-2048';
@@ -68,7 +68,7 @@ export function wrapDriverSeed(seedInput, name = 'Driver 1') {
 }
 
 /**
- * Dismiss the 3-second LaunchIntro by tapping it (exercises the real tap-to-skip path).
+ * Dismiss the 2.5-second LaunchIntro by tapping it (exercises the real tap-to-skip path).
  * No-ops cleanly if reduced-motion already skipped the intro.
  */
 export async function skipIntroInBrowser(page) {

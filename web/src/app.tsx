@@ -32,13 +32,13 @@ import {
 import { driverFileSlug, driverInitials } from './drivers.ts';
 import {
   LaunchIntro, DriverSettingsCard, DisclosureModal, CLOCK14_DISCLAIMER_TEXT,
-  INTRO_VIDEO_SRC, INTRO_FADE_IN_DELAY_MS, INTRO_FADE_IN_MS, INTRO_FADE_OUT_MS, INTRO_HARD_TIMEOUT_MS,
+  INTRO_VIDEO_SRC, INTRO_DURATION_MS, INTRO_FADE_IN_DELAY_MS, INTRO_FADE_IN_MS, INTRO_FADE_OUT_MS, INTRO_FADE_OUT_START_MS, INTRO_HARD_TIMEOUT_MS,
 } from './driver-ui.tsx';
 import { EldGuideFlow } from './eldguides-ui.tsx';
 export {
   setIntroBypassForTest, setDriverGateBypassForTest, reloadVaultFromStorage,
   getIosInstallNoteDismissed, dismissIosInstallNote,
-  INTRO_VIDEO_SRC, INTRO_FADE_IN_DELAY_MS, INTRO_FADE_IN_MS, INTRO_FADE_OUT_MS, INTRO_HARD_TIMEOUT_MS,
+  INTRO_VIDEO_SRC, INTRO_DURATION_MS, INTRO_FADE_IN_DELAY_MS, INTRO_FADE_IN_MS, INTRO_FADE_OUT_MS, INTRO_FADE_OUT_START_MS, INTRO_HARD_TIMEOUT_MS,
 };
 import { clampDayStartMinute, safeRulesConfig, formatDayStartHM, dayStartWord } from './carrierday.ts';
 import {
