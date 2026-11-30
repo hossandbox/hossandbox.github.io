@@ -104,6 +104,10 @@ for (const [W, H] of SIZES) {
     await page.waitForTimeout(200);
     const ack = page.getByRole('button', { name: /^(I understand|Understood|Got it|OK|Continue)/ });
     if (await ack.count()) await ack.first().click();
+    if (nowCard === 'timeline') {
+      await page.click('section.page-now .card-switch button:has-text("Timeline")');
+      await page.waitForTimeout(250);
+    }
     await page.evaluate(() => document.fonts && document.fonts.ready);
     for (const tab of TABS) {
       // DOM clicks, not pointer clicks: on a build whose layout is broken a panel can sit over
@@ -494,6 +498,10 @@ for (const [W, H] of SIZES) {
     await page.waitForTimeout(200);
     const ack = page.getByRole('button', { name: /^(I understand|Understood|Got it|OK|Continue)/ });
     if (await ack.count()) await ack.first().click();
+    if (nowCard === 'timeline') {
+      await page.click('section.page-now .card-switch button:has-text("Timeline")');
+      await page.waitForTimeout(250);
+    }
     await page.evaluate(() => document.fonts && document.fonts.ready);
     const tag = `[${W}x${H} ${nowCard} gemini]`;
     const tap = (sel, text) => page.evaluate(([q, t]) => { const b = [...document.querySelectorAll(q)].find((x) => x.textContent.includes(t)); if (!b) throw new Error('no ' + q + ' with ' + t); b.click(); }, [sel, text]);
@@ -1355,6 +1363,7 @@ for (const [W, H] of SIZES) {
   const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto(ORIGIN + '/', { waitUntil: 'load' });
   await unlockSplashInBrowser(page);
+  await page.click('section.page-now .card-switch button:has-text("Timeline")');
   await page.waitForSelector('section.page-now button.lever', { timeout: 5000 });
   await page.evaluate(() => document.fonts && document.fonts.ready);
   await page.waitForTimeout(100);
@@ -1550,29 +1559,13 @@ for (const [W, H] of SIZES) {
     };
   });
 
-  // Initial load: no unprompted dissolve animation
+  // Initial load: startup patch cold-boots on Dial (even from saved timeline) with no unprompted dissolve animation
   const init = await readHeroState();
-  ok(`${tag} (i) initial load has no dissolve animation and zero horizontal overflow`,
-    !init.hasDissolve && init.hasTaxis && !init.hasDial && init.bodyAnim === 'none' && !init.docOver,
+  ok(`${tag} (i) initial load opens on Dial (even from saved timeline) with no dissolve animation and zero horizontal overflow`,
+    !init.hasDissolve && init.hasDial && !init.hasTaxis && init.pressed === 'Dial' && init.bodyAnim === 'none' && !init.docOver,
     JSON.stringify(init));
 
-  // Pin 1a + 3a: Timeline -> Dial applies 0.2s dissolve on incoming body, keeps switch solid, lands on Dial
-  await page.click('section.page-now .card-switch button:has-text("Dial")');
-  await page.waitForTimeout(20);
-  const toDialMid = await readHeroState();
-  await page.waitForTimeout(260);
-  const toDialDone = await readHeroState();
-  ok(`${tag} (i) Timeline -> Dial applies ~0.2s now-card-dissolve on incoming card body (switch stays solid)`,
-    toDialMid.hasDissolve && toDialMid.hasDial && !toDialMid.hasTaxis
-    && toDialMid.bodyAnim === 'now-card-dissolve' && toDialMid.bodyDur === '0.2s'
-    && toDialMid.swAnim === 'none' && !toDialMid.docOver,
-    JSON.stringify(toDialMid));
-  ok(`${tag} (i) Timeline -> Dial lands cleanly on Dial view after animation completes`,
-    !toDialDone.hasDissolve && toDialDone.hasDial && !toDialDone.hasTaxis
-    && toDialDone.pressed === 'Dial' && toDialDone.bodyOpacity === '1' && !toDialDone.docOver,
-    JSON.stringify(toDialDone));
-
-  // Pin 1b + 3b: Dial -> Timeline applies 0.2s dissolve on incoming body, keeps switch solid, lands on Timeline
+  // Pin 1a + 3a: Dial -> Timeline applies 0.2s dissolve on incoming body, keeps switch solid, lands on Timeline
   await page.click('section.page-now .card-switch button:has-text("Timeline")');
   await page.waitForTimeout(20);
   const toTlMid = await readHeroState();
@@ -1588,7 +1581,25 @@ for (const [W, H] of SIZES) {
     && toTlDone.pressed === 'Timeline' && toTlDone.bodyOpacity === '1' && !toTlDone.docOver,
     JSON.stringify(toTlDone));
 
+  // Pin 1b + 3b: Timeline -> Dial applies 0.2s dissolve on incoming body, keeps switch solid, lands on Dial
+  await page.click('section.page-now .card-switch button:has-text("Dial")');
+  await page.waitForTimeout(20);
+  const toDialMid = await readHeroState();
+  await page.waitForTimeout(260);
+  const toDialDone = await readHeroState();
+  ok(`${tag} (i) Timeline -> Dial applies ~0.2s now-card-dissolve on incoming card body (switch stays solid)`,
+    toDialMid.hasDissolve && toDialMid.hasDial && !toDialMid.hasTaxis
+    && toDialMid.bodyAnim === 'now-card-dissolve' && toDialMid.bodyDur === '0.2s'
+    && toDialMid.swAnim === 'none' && !toDialMid.docOver,
+    JSON.stringify(toDialMid));
+  ok(`${tag} (i) Timeline -> Dial lands cleanly on Dial view after animation completes`,
+    !toDialDone.hasDissolve && toDialDone.hasDial && !toDialDone.hasTaxis
+    && toDialDone.pressed === 'Dial' && toDialDone.bodyOpacity === '1' && !toDialDone.docOver,
+    JSON.stringify(toDialDone));
+
   // Rapid repeated taps do not break state or leave card stuck/hidden
+  await page.click('section.page-now .card-switch button:has-text("Timeline")');
+  await page.waitForTimeout(40);
   await page.click('section.page-now .card-switch button:has-text("Dial")');
   await page.waitForTimeout(40);
   await page.click('section.page-now .card-switch button:has-text("Timeline")');
@@ -1782,6 +1793,7 @@ for (const [W, H] of SIZES) {
   const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto(ORIGIN + '/', { waitUntil: 'load' });
   await unlockSplashInBrowser(page);
+  await page.click('section.page-now .card-switch button:has-text("Timeline")');
   await page.waitForSelector('section.page-now button.lever', { timeout: 5000 });
   await page.evaluate(() => document.fonts && document.fonts.ready);
   await page.waitForTimeout(100);

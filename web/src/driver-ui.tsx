@@ -12,7 +12,7 @@ import { renameActiveDriver } from './store.ts';
 export const CLOCK14_DISCLAIMER_TEXT =
   "Clock 14 — HOS What-If Planner. It is not an ELD, is not FMCSA-registered, and does not replace your record of duty status. Your official log and your carrier's ELD govern. Rules: 49 CFR 395.1(b)(1), (g), (o), 395.3; FMCSA HOS FAQ (Nov 2020). Property-carrying, US interstate drivers only — no passenger, Canada, Alaska or oilfield rules.";
 
-/** Launch intro timing constants (introtrim: 2.5s total; fade-to-black completes at 2.5s). */
+/** Launch intro timing constants (introtrim/startup: 2.5s total; fade-to-navy completes at 2.5s). */
 export const INTRO_VIDEO_SRC = './intro-3s.mp4';
 export const INTRO_DURATION_MS = 2500;
 export const INTRO_FADE_IN_DELAY_MS = 60;
@@ -51,8 +51,8 @@ export function DisclosureModal({ onAccept, closing = false }: { onAccept: () =>
 }
 
 /**
- * Full-screen 2.5-second cold-launch teaser intro (introtrim).
- * Sequence: BLACK → quick fade IN → muted playsinline autoplay video → quick fade back to BLACK completing at 2.5s → Now.
+ * Full-screen 2.5-second cold-launch teaser intro (introtrim/startup).
+ * Sequence: BLACK → quick fade IN → muted playsinline autoplay video → quick fade to deep NAVY completing at 2.5s → Now.
  * Tap anywhere skips immediately. Hard 3.0s safety timeout (+500ms margin) guarantees the user never stalls on black;
  * video error or blocked autoplay falls back gracefully to static splash art; reduced motion skips video.
  */

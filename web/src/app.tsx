@@ -13306,8 +13306,8 @@ function ConfirmSheet({ s, now, what, closing = false }: { s: State; now: number
 /* ============================================================ App */
 
 /**
- * Records disclaimer acknowledgement (capstone C1, decision C1-A) and, on a first acknowledgement
- * from a fresh empty record, sets Now to the Timeline card.
+ * Records disclaimer acknowledgement (capstone C1; startup patch keeps Now on the Dial card
+ * on fresh launch so cold start always opens in dial mode).
  */
 export function acknowledgeDisclaimer() {
   setState((cur) => (cur.disclaimerAcked
@@ -13315,7 +13315,7 @@ export function acknowledgeDisclaimer() {
     : {
         disclaimerAcked: true,
         ...(cur.segments.length === 0 && cur.tentative.length === 0 && !cur.current
-          ? { nowCard: 'timeline' as const, walkthroughDone: false, firstRunSimple: true }
+          ? { walkthroughDone: false, firstRunSimple: true }
           : { walkthroughDone: true, firstRunSimple: false }),
       }));
 }

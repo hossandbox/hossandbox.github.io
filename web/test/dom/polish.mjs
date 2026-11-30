@@ -112,6 +112,10 @@ const hit = (a, b) => a && b && a.l < b.r - 1 && b.l < a.r - 1 && a.t < b.b - 1 
 for (const width of [412, 360]) {
   for (const [name, cur, over] of HEROES) {
     const { ctx, page, errors } = await open(save('day', cur, over), { width });
+    if (over.nowCard !== 'dial') {
+      await page.click('section.page-now .card-switch button:has-text("Timeline")');
+      await page.waitForTimeout(250);
+    }
     const g = await heroGeom(page);
     const tag = `${width}/${name}`;
     ok(`${tag}: hero carries the switch`, !!g && !!g.sw);
@@ -227,7 +231,7 @@ const sweep = async (name, steps) => {
 };
 await sweep('now', []);
 await sweep('status-sheet', [click('button.dock-more')]);
-await sweep('lever-sheet', [click('button.lever')]);
+await sweep('lever-sheet', [click('section.page-now .card-switch button:has-text("Timeline")'), click('button.lever')]);
 await sweep('log-edit', [tab('Log'), click('button.entry')]);
 await sweep('log-edit2', [tab('Log'), click('button.entry'), click('.sheet button.act')]);
 await sweep('log-add2', [tab('Log'), click('button.addbtn'), click('.sheet button.opt')]);

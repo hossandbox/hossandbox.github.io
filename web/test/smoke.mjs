@@ -5866,11 +5866,11 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
   if (parseSaved('{}').nowCard !== 'dial' || parseSaved('{}').nowCardAsked !== false) throw new Error('c1: an old save with no nowCard fields opens on the dial, unasked');
   if (parseSaved(JSON.stringify({ nowCardAsked: 'yes' })).nowCardAsked !== false) throw new Error('c1: a non-true nowCardAsked must repair to false');
 
-  // (b) the first full-disclaimer tap on a FRESH device chooses the Timeline (C1-A);
+  // (b) the first full-disclaimer tap on a FRESH device keeps Now on the Dial (startup patch: always launch in dial);
   // a device with a record keeps the dial; an already-acknowledged save never moves.
   setState(mk({ disclaimerAcked: false, nowCard: 'dial', segments: [], tentative: [], current: null }));
   app.acknowledgeDisclaimer();
-  if (getState().nowCard !== 'timeline' || getState().disclaimerAcked !== true) throw new Error('c1: a fresh device’s first I-understand must open on the Timeline');
+  if (getState().nowCard !== 'dial' || getState().disclaimerAcked !== true) throw new Error('c1/startup: a fresh device’s first I-understand must open on the Dial');
   setState(mk({ disclaimerAcked: false, nowCard: 'dial', segments: [{ status: 'OFF', start: CD(8, 0), end: CD(8, 10) }], current: null }));
   app.acknowledgeDisclaimer();
   if (getState().nowCard !== 'dial') throw new Error('c1: a device with a record keeps the dial at the disclaimer');

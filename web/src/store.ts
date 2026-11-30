@@ -887,7 +887,9 @@ function bootFromStorage(): { state: State; vault: DriverVault } {
       return { state: INITIAL_STATE, vault: makeSingleProfileVault(INITIAL_STATE) };
     }
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const topState = parseSavedObj(parsed);
+    // Startup patch: Now always launches in dial mode on cold boot, even if the last session
+    // ended on timeline. All other persisted fields remain untouched; in-session switching stays intact.
+    const topState: State = { ...parseSavedObj(parsed), nowCard: 'dial' };
 
     if ('__drivers' in parsed && isObj(parsed.__drivers)) {
       const rawVault = parsed.__drivers as Record<string, unknown>;
@@ -933,7 +935,7 @@ function bootFromStorage(): { state: State; vault: DriverVault } {
           }
 
           const pRaw = rawProfiles[activeId] as Record<string, unknown>;
-          const activeState = isObj(pRaw.data) ? parseSavedObj(pRaw.data) : topState;
+          const activeState: State = { ...(isObj(pRaw.data) ? parseSavedObj(pRaw.data) : topState), nowCard: 'dial' };
           const activeName = typeof pRaw.name === 'string' && sanitizeDriverName(pRaw.name)
             ? sanitizeDriverName(pRaw.name)
             : DEFAULT_DRIVER_NAME;
