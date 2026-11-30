@@ -2054,14 +2054,14 @@ await pin('DF3. dialfade: prefers-reduced-motion: reduce swaps Timeline <-> Dial
   return (toDialInstant && toTlInstant) || JSON.stringify({ toDialInstant, toTlInstant });
 });
 
-/* ---------------- (p) eldslide (2026-11-22, Lorico): "Check against my ELD" DriftSheet scoped slide-up/slide-down ---------------- */
-const eldCheckBtn = () => all((n) => n.localName === 'button' && has(n, 'plan-item') && /Check against my ELD/.test(n.textContent), pages()[1])[0];
+/* ---------------- (p) eldslide (2026-11-22, Lorico; re-aimed eldcopy Item 1): Refresh from ELD screenshot -> DriftSheet origin-morph ---------------- */
+const eldCheckBtn = () => all((n) => n.localName === 'button' && has(n, 'plan-item') && /Refresh from ELD screenshot/.test(n.textContent), pages()[1])[0];
 
-// Re-aimed (2026-11-22 morph4): DriftSheet, SinceSheet, ExceptionsSheet, and StatusSheet use .morph-origin; unconverted sheets (why, add, quickstart, lever) stay on base .sheet slide-up.
+// Re-aimed (2026-11-22 morph4; 2026-11-30 eldcopy Item 1): DriftSheet (via Refresh from ELD screenshot), SinceSheet, ExceptionsSheet, and StatusSheet use .morph-origin; unconverted sheets (why, add, quickstart, lever) stay on base .sheet slide-up.
 await pin('ES1. morph4 / eld: DriftSheet (and converted since/exceptions/status) open in .morph-origin mode while unconverted sheets (why, add) stay on base slide-up', async () => {
   await seed({ tab: 'now', nowCard: 'timeline', nowCardAsked: true, drivingView: false, ...segs });
   const btn = eldCheckBtn();
-  if (!btn) return 'missing "Check against my ELD" button on Now';
+  if (!btn) return 'missing "Refresh from ELD screenshot" button on Now';
   fire(btn, 'click'); await sleep(40);
   const driftWrap = all((n) => has(n, 'sheet-wrap'))[0];
   const driftSheet = all((n) => has(n, 'sheet'))[0];
@@ -2313,7 +2313,7 @@ await pin('MS3. motion system: Log entry rows carry deterministic data-entry-key
 await pin('M4A. morph4: all four converted sheets (drift, since, exceptions, status) open & close with .morph-origin (never .slide-up or .morph-fallback), and SinceSheet preserves morph across pick -> done', async () => {
   await seed({ tab: 'now', nowCard: 'timeline', nowCardAsked: true, drivingView: false, ...segs });
   const nowBtns = [
-    ['drift', () => all((n) => n.localName === 'button' && /Check against my ELD/.test(n.textContent), pages()[1])[0], /Check against my ELD/],
+    ['drift', () => all((n) => n.localName === 'button' && /Refresh from ELD screenshot/.test(n.textContent), pages()[1])[0], /Check against my ELD/],
     ['since', () => all((n) => n.localName === 'button' && /Fix the start time/.test(n.textContent), pages()[1])[0], /Fix the start time/],
     ['exceptions', () => all((n) => n.localName === 'button' && /Exceptions this shift/.test(n.textContent), pages()[1])[0], /Exceptions this shift/],
     ['status', () => all((n) => n.localName === 'button' && /PC, yard move, or started earlier/.test(n.textContent), pages()[1])[0], /What are you doing now\?/],

@@ -1644,8 +1644,8 @@ for (const [W, H] of SIZES) {
 
   const clickEldBtn = async () => {
     await page.evaluate(() => {
-      const b = [...document.querySelectorAll('section.page-now button.plan-item')].find((x) => x.textContent.includes('Check against my ELD'));
-      if (!b) throw new Error('no Check against my ELD button on Now');
+      const b = [...document.querySelectorAll('section.page-now button.plan-item')].find((x) => x.textContent.includes('Refresh from ELD screenshot'));
+      if (!b) throw new Error('no Refresh from ELD screenshot button on Now');
       b.scrollIntoView({ block: 'center' });
       b.click();
     });
@@ -1851,8 +1851,8 @@ for (const [W, H] of SIZES) {
 
   const leverProbe = await probeSheet('LeverSheet', () => page.click('section.page-now button.lever'), 'slide');
   const driftProbe = await probeSheet('DriftSheet', () => page.evaluate(() => {
-    const b = [...document.querySelectorAll('section.page-now button.plan-item')].find((x) => x.textContent.includes('Check against my ELD'));
-    if (!b) throw new Error('no Check against my ELD button on Now');
+    const b = [...document.querySelectorAll('section.page-now button.plan-item')].find((x) => x.textContent.includes('Refresh from ELD screenshot'));
+    if (!b) throw new Error('no Refresh from ELD screenshot button on Now');
     b.scrollIntoView({ block: 'center' });
     b.click();
   }), 'morph');
@@ -2159,7 +2159,7 @@ for (const [W, H] of SIZES) {
       JSON.stringify({ openerRect, opened, closed, unmounted }));
   };
 
-  await testConvertedSheet('DriftSheet (drift)', 'Check against my ELD', 'Check against my ELD', () => page.evaluate(() => document.querySelector('.sheet button[aria-label="Close"]')?.click()));
+  await testConvertedSheet('DriftSheet (drift)', 'Refresh from ELD screenshot', 'Check against my ELD', () => page.evaluate(() => document.querySelector('.sheet button[aria-label="Close"]')?.click()));
   await testConvertedSheet('SinceSheet (since)', 'Fix the start time', 'Fix the start time', () => page.evaluate(() => document.querySelector('.sheet-wrap > button.sheet-backdrop')?.click()));
   await testConvertedSheet('ExceptionsSheet (exceptions)', 'Exceptions this shift', 'Exceptions this shift', () => page.evaluate(() => [...document.querySelectorAll('.sheet button')].find((b) => b.textContent.trim() === 'Done')?.click()));
   await testConvertedSheet('StatusSheet (status)', 'PC, yard move, or started earlier', 'What are you doing now?', () => page.keyboard.press('Escape'));

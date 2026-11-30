@@ -689,7 +689,7 @@ function InlineClockOverride({
           <div class="row">
             <button type="submit" class="primary" data-clock-override-apply={toolId}>Apply to this check</button>
           </div>
-          <p class="muted small" style="margin:0">To check your live log against your ELD, use Now → Check against my ELD.</p>
+          <p class="muted small" style="margin:0">To check your live log against your ELD, use Now → Refresh from ELD screenshot.</p>
         </form>
       )}
     </div>
@@ -3027,7 +3027,7 @@ function NowTab({
               <span class="plan-icon"><Icon d={I.share} size={24} /></span>
               <span class="plan-text">
                 <b>Refresh from ELD screenshot</b>
-                <span class="muted small">Snap your ELD clocks screen — read on this phone, never uploaded.</span>
+                <span class="muted small">Reads your 4 clocks on this phone — nothing uploaded, never touches your ELD.</span>
               </span>
               <Icon d={I.next} />
             </button>
@@ -3044,16 +3044,6 @@ function NowTab({
           <section class="card shift-actions-card">
             <h2>Shift actions</h2>
             <div class="shift-actions-list">
-              {/* The drift check (patch 9): one number from the ELD, compared against the app's own.
-                  Only on a real record — on the DEMO clock there is no day to compare, and the DEMO
-                  notice already offers the quick start that creates one. */}
-              {historyBasis(s, now) !== 'fresh' && (
-                <button class="plan-item" onClick={(e) => openMorphSheet({ kind: 'drift' }, e.currentTarget)}>
-                  <span class="plan-icon"><Icon d={I.check} size={26} /></span>
-                  <span class="plan-text"><b>Check against my ELD</b><span class="muted small">One number lines this app up with your ELD.</span></span>
-                  <Icon d={I.next} />
-                </button>
-              )}
               {/* Patch 19: the status the driver is in, with the way to fix when it started — the
                   after-the-fact door for a tap made late (or early). The Log's live row says
                   "change it on Now"; this is where. */}
@@ -3424,7 +3414,7 @@ function QuickStartSheet({ s, now, mode, closing = false }: { s: State; now: num
   if (eldHelp) {
     return (
       <Sheet title="Find your ELD screen" focusKey="qs-eld-help" onBack={() => setEldHelp(false)} closing={closing}>
-        <EldGuideFlow onDone={() => setEldHelp(false)} />
+        <EldGuideFlow onDone={() => setEldHelp(false)} cycleHours={cyc.limit / 60} />
       </Sheet>
     );
   }
@@ -3434,7 +3424,7 @@ function QuickStartSheet({ s, now, mode, closing = false }: { s: State; now: num
       <Sheet title={sheetTitle} focusKey="qs-replace" closing={closing}>
         <div class="warnbox" role="alert" data-qs-replace-confirm="1" tabIndex={-1} data-first>
           <b>This replaces your {replaceConfirm.count} logged {rowWord}.</b>
-          <p class="small" style="margin:6px 0 0">Your current log will be replaced with an estimate built from these four ELD clocks. If you only want to line up your log with your ELD without replacing it, use <b>Check against my ELD</b> instead. Undo on the Log restores your prior rows.</p>
+          <p class="small" style="margin:6px 0 0">Your current log will be replaced with an estimate built from these four ELD clocks. If you only want to line up your log with your ELD without replacing it, use <b>Refresh from ELD screenshot</b> instead. Undo on the Log restores your prior rows.</p>
         </div>
         <ul class="small">{fields.map((f) => <li key={f.key}>{f.label}: <b>{dur(replaceConfirm.clocks[f.key])}</b></li>)}</ul>
         <div class="row">
@@ -3502,7 +3492,7 @@ function QuickStartSheet({ s, now, mode, closing = false }: { s: State; now: num
           other sheet. Order: Import from screenshot → Say my clocks → type the four clocks. */}
       <p class="small" tabIndex={-1} data-first={isShotMode ? undefined : true}>
         {isShotMode
-          ? 'Pick a screenshot of your ELD clocks screen — it is read on this phone (never sent anywhere) and fills the four clocks below so you can check and apply them.'
+          ? 'Your ELD is the official record — pick a screenshot of your ELD clocks screen to fill the four clocks below so you can check and apply them.'
           : 'Import a screenshot, say your clocks, or type the four clocks your ELD shows. The app builds a starting record from them — an estimate that firms up as you log your real day.'}
       </p>
       {!voice && (
@@ -3520,7 +3510,9 @@ function QuickStartSheet({ s, now, mode, closing = false }: { s: State; now: num
           </div>
           <input type="file" accept="image/*" style="display:none" ref={shotRef}
             onChange={(e) => { const el = e.target as HTMLInputElement; const f = el.files?.[0]; el.value = ''; if (f) void importShot(f); }} />
-          <p class="muted small">Pick a screenshot of your ELD's clocks screen. It is read on this phone and thrown away — never sent or saved anywhere.</p>
+          <p class="muted small" data-eld-shot-purpose="1">
+            <b>Only to read your four clocks</b> — drive time left, 14-hour window left, break due, and {cyc.limit / 60}-hour cycle left. It is read on this phone and thrown away — nothing is uploaded, and it never touches your ELD log.
+          </p>
           <button type="button" class="link eld-help-link" data-eld-help-btn="1" onClick={() => setEldHelp(true)}>Need help finding your log screen?</button>
           {(shotNote || shotErr) && (
             <div ref={shotResultRef} class="qs-result">
@@ -3587,6 +3579,7 @@ function QuickStartSheet({ s, now, mode, closing = false }: { s: State; now: num
 function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: number; mode?: 'screenshot'; day?: DriftTargetDay; closing?: boolean }) {
   const isShotMode = mode === 'screenshot';
   const isPastDay = !!(day && day.back > 0);
+  const cyc = cycleParamsOf(s.config);
   const dayWindow: DriftDayWindow | undefined = day ? { start: day.start, end: day.end } : undefined;
   const dayLabel = day ? (day.back === 0 ? `Today, ${day.label}` : day.label) : null;
   const [txt, setTxt] = useState<[string, string]>(['', '']);
@@ -3610,7 +3603,7 @@ function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: num
   if (eldHelp) {
     return (
       <Sheet title="Find your ELD screen" focusKey="drift-eld-help" onBack={() => setEldHelp(false)} closing={closing}>
-        <EldGuideFlow onDone={() => setEldHelp(false)} targetDayLabel={day ? day.label : undefined} compareMode={isPastDay ? 'totals' : 'clocks'} />
+        <EldGuideFlow onDone={() => setEldHelp(false)} targetDayLabel={day ? day.label : undefined} compareMode={isPastDay ? 'totals' : 'clocks'} cycleHours={cyc.limit / 60} />
       </Sheet>
     );
   }
@@ -3663,7 +3656,6 @@ function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: num
         }
         return;
       }
-      const cyc = cycleParamsOf(s.config);
       const specs = [
         { key: 'driveLeft' as const, max: LIMITS.DRIVE },
         { key: 'windowLeft' as const, max: LIMITS.WINDOW },
@@ -3803,7 +3795,9 @@ function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: num
                 ref={shotRef}
                 onChange={(e) => { const el = e.target as HTMLInputElement; const f = el.files?.[0]; el.value = ''; if (f) void importDriftShot(f); }}
               />
-              <p class="muted small">Read on this phone and thrown away — never sent or saved anywhere. Prefills that day's totals below; your log stays untouched.</p>
+              <p class="muted small" data-eld-shot-purpose="1">
+                <b>Only to read that day's Driving and On-Duty totals</b> — it is read on this phone and thrown away, nothing is uploaded, and it never touches your ELD log.
+              </p>
               <button type="button" class="link eld-help-link" data-eld-help-btn="1" onClick={() => setEldHelp(true)}>How to open {day.label}'s Daily Log on your ELD?</button>
               {shotNote && <p class="ok small" data-drift-shot-note="1">{shotNote}</p>}
               {shotErr && <p class="warnbox small" data-drift-shot-err="1">{shotErr}</p>}
@@ -3988,7 +3982,9 @@ function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: num
               ref={shotRef}
               onChange={(e) => { const el = e.target as HTMLInputElement; const f = el.files?.[0]; el.value = ''; if (f) void importDriftShot(f); }}
             />
-            <p class="muted small">Read on this phone and thrown away — never sent or saved anywhere. Prefills your drive time left below; your log stays untouched.</p>
+            <p class="muted small" data-eld-shot-purpose="1">
+              <b>Only to read your four clocks</b> — drive time left, 14-hour window left, break due, and {cyc.limit / 60}-hour cycle left. It is read on this phone and thrown away — nothing is uploaded, and it never touches your ELD log.
+            </p>
             <button type="button" class="link eld-help-link" data-eld-help-btn="1" onClick={() => setEldHelp(true)}>{day ? 'Need help finding your clocks screen?' : 'Need help finding your log screen?'}</button>
             {shotNote && <p class="ok small" data-drift-shot-note="1">{shotNote}</p>}
             {shotErr && <p class="warnbox small" data-drift-shot-err="1">{shotErr}</p>}

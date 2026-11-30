@@ -16,10 +16,12 @@ export function EldGuideFlow({
   onDone,
   targetDayLabel,
   compareMode = 'clocks',
+  cycleHours = 70,
 }: {
   onDone: () => void;
   targetDayLabel?: string;
   compareMode?: 'clocks' | 'totals';
+  cycleHours?: number;
 }) {
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState<EldGuide | null>(null);
@@ -62,6 +64,11 @@ export function EldGuideFlow({
             {isTotals
               ? `Screenshot ${targetDayLabel ?? 'that day'}’s Daily Log screen showing your Driving and On-Duty totals — we'll compare the day's totals against your log.`
               : picked.whichScreen}
+          </p>
+          <p class="muted small" data-eld-shot-purpose="1" style="margin:4px 0 0">
+            {isTotals
+              ? "Only to read that day's Driving and On-Duty totals — read on this phone, nothing is uploaded, and it never touches your ELD log."
+              : `Only to read your four clocks (drive time left, 14-hour window left, break due, ${cycleHours}-hour cycle left) — read on this phone, nothing is uploaded, and it never touches your ELD log.`}
           </p>
         </div>
         {isTotals ? (
@@ -110,6 +117,11 @@ export function EldGuideFlow({
           : targetDayLabel
             ? `Pick your ELD for step-by-step taps to your live countdown clocks (Drive, Shift, Break, Cycle) for ${targetDayLabel}. Everything works offline.`
             : 'Pick your ELD for step-by-step taps to the screen Clock 14 reads (your four countdown clocks: Drive, Shift, Break, Cycle). Everything works offline.'}
+      </p>
+      <p class="muted small" data-eld-shot-purpose="1" style="margin:0 0 8px">
+        {isTotals
+          ? <><b>Why a screenshot?</b> Only to read that day's Driving and On-Duty totals — read on this phone, nothing is uploaded, and it never touches your ELD log.</>
+          : <><b>Why a screenshot?</b> Only to read your four clocks — drive time left, 14-hour window left, break due, and {cycleHours}-hour cycle left. Read on this phone, nothing is uploaded, and it never touches your ELD log.</>}
       </p>
       <input
         type="search"
