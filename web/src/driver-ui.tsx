@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import type { Segment } from '../../engine/src/index.ts';
 import {
   DEFAULT_DRIVER_NAME,
   MAX_DRIVER_NAME_LEN,
@@ -320,5 +321,121 @@ export function DriverSettingsCard({ driverName }: { driverName: string }) {
         </button>
       </form>
     </section>
+  );
+}
+
+/**
+ * Pure virtual sample shift for the first-run walkthrough & simplified first screen.
+ * Gives a first-time driver a realistic mid-shift answer (6h 00m driving left, 8h 00m shift window,
+ * 7h 30m to next break, and a real 24-hour RODS grid) without writing fake entries to storage.
+ */
+export function buildSampleShift(now: number): Segment[] {
+  return [
+    { status: 'OFF', start: now - 960, end: now - 360, createdAt: 1 },
+    { status: 'ON', start: now - 360, end: now - 330, createdAt: 2 },
+    { status: 'D', start: now - 330, end: now - 60, createdAt: 3 },
+    { status: 'OFF', start: now - 60, end: now - 30, note: 'break:30-min break', createdAt: 4 },
+    { status: 'D', start: now - 30, end: now, createdAt: 5 },
+  ];
+}
+
+export const WALKTHROUGH_STEPS = [
+  {
+    step: 1,
+    tab: 'now' as const,
+    kicker: 'Sample shift · Step 1 of 3',
+    title: 'Your live clocks, at a glance',
+    body: 'This sample shift shows a real mid-day answer — how much driving is left and which clock stops you first. Your ELD is always the official record; Clock 14 is your planning scratchpad.',
+  },
+  {
+    step: 2,
+    tab: 'now' as const,
+    kicker: 'Sample shift · Step 2 of 3',
+    title: 'Three questions to start with',
+    body: 'See why a clock stops you, load your real ELD clocks, or open Plan for load and split checks. Extra tools stay tucked away until you ask for them.',
+  },
+  {
+    step: 3,
+    tab: 'log' as const,
+    kicker: 'Sample shift · Step 3 of 3',
+    title: 'Your 24-hour grid & ELD check',
+    body: 'Every status tap draws on this 24-hour grid. Snap an ELD screenshot anytime to line up your clocks — read on this phone and never uploaded.',
+  },
+] as const;
+
+/**
+ * First-run in-app overlay tour on the real app screens (under a minute, 3 steps, one-tap skippable).
+ * Uses role="region" (not a blocking modal dialog) so the live screens remain visible and legible.
+ */
+export function FirstRunWalkthrough({
+  step,
+  onStep,
+  onDone,
+  onSkip,
+  onMountStep1,
+}: {
+  step: number;
+  onStep: (nextStep: number) => void;
+  onDone: () => void;
+  onSkip: () => void;
+  onMountStep1?: () => void;
+}) {
+  const idx = Math.max(0, Math.min(WALKTHROUGH_STEPS.length - 1, step - 1));
+  const cur = WALKTHROUGH_STEPS[idx];
+  const isFirst = idx === 0;
+  const isLast = idx === WALKTHROUGH_STEPS.length - 1;
+
+  useEffect(() => {
+    if (cur.step === 1) onMountStep1?.();
+  }, []);
+
+  return (
+    <aside
+      class={`walkthrough-card walkthrough-tab-${cur.tab}`}
+      role="region"
+      aria-label="First-run walkthrough"
+      data-walkthrough="1"
+      data-walkthrough-step={String(cur.step)}
+    >
+      <div class="walkthrough-head">
+        <span class="walkthrough-kicker">{cur.kicker}</span>
+        <button
+          type="button"
+          class="link walkthrough-skip"
+          data-walkthrough-skip="1"
+          onClick={onSkip}
+        >
+          Skip
+        </button>
+      </div>
+      <div class="walkthrough-dots" aria-hidden="true">
+        {WALKTHROUGH_STEPS.map((st, i) => (
+          <span key={st.step} class={i <= idx ? 'on' : undefined} />
+        ))}
+      </div>
+      <h2 class="walkthrough-title">{cur.title}</h2>
+      <p class="small walkthrough-body">{cur.body}</p>
+      <div class="walkthrough-actions">
+        {!isFirst && (
+          <button
+            type="button"
+            class="mini"
+            data-walkthrough-back="1"
+            onClick={() => onStep(cur.step - 1)}
+          >
+            Back
+          </button>
+        )}
+        <button
+          type="button"
+          class="mini primary walkthrough-next"
+          data-walkthrough-next={isLast ? undefined : '1'}
+          data-walkthrough-done={isLast ? '1' : undefined}
+          onClick={() => (isLast ? onDone() : onStep(cur.step + 1))}
+        >
+          {isLast ? 'Start my day' : `Next (${cur.step + 1}/${WALKTHROUGH_STEPS.length})`}
+        </button>
+      </div>
+    </aside>
   );
 }

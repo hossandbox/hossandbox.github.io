@@ -24,6 +24,21 @@ export interface OpenSegment { status: DutyStatus; since: number; note?: string;
  */
 export interface DayClose { dayStart: number; at: number }
 
+/** Optional tractor odometer reading captured when entering Drive status (landscape batch, additive). */
+export interface ActiveDriveOdometer { odo: number; at: number }
+
+/** Completed Drive leg odometer pair used to tune planning average speed (landscape batch, additive). */
+export interface OdometerSample {
+  startOdo: number;
+  endOdo: number;
+  miles: number;
+  driveMinutes: number;
+  recordedAt: number;
+}
+
+export const MAX_ODOMETER_SAMPLES = 20;
+export const ODOMETER_MAX_VALUE = 9_999_999;
+
 /**
  * Trip-tab scenario. Kept in the store (not component state) so switching tabs does not silently
  * throw away what the driver was comparing (consumer-review-2).
@@ -181,6 +196,16 @@ export interface State {
   exportNudgeDismissedAt?: number | null;
   /** One-time dismissal of the iOS Safari non-standalone home-screen reminder (receptionfix, additive). */
   iosInstallNoteDismissed?: boolean;
+  /** Optional starting tractor odometer for the currently active Driving run (landscape batch, additive). */
+  activeDriveOdo?: ActiveDriveOdometer | null;
+  /** Completed Drive leg odometer pairs used to tune planning mileage calculations (landscape batch, additive). */
+  odometerSamples?: OdometerSample[];
+  /** Driver's planning mph in effect just before the first odometer calibration; restored on Reset odometer (landscape fix1, additive). */
+  mphBeforeOdo?: number | null;
+  /** First-run in-app walkthrough completed or skipped (landscape batch, additive). */
+  walkthroughDone?: boolean;
+  /** Simplified first-run home/plan view showing only clocks and three questions until expanded (landscape batch, additive). */
+  firstRunSimple?: boolean;
 }
 
 const KEY = 'hos-sandbox-v1';
@@ -356,6 +381,7 @@ export const INITIAL_STATE: State = {
   tzChosen: false, zoneAck: null, nowOverride: null, tab: 'now', planReturn: 'plan', alertsOn: true, keepAwake: true, drivingView: true, darkDriveAtNight: true, speakAlerts: false, speechAsked: false, speakAskOpen: false,
   breakPresets: DEFAULT_BREAKS.map((b) => ({ ...b })),
   lastEldCheckAt: null, lastExportAt: null, exportNudgeDismissedAt: null, iosInstallNoteDismissed: false,
+  activeDriveOdo: null, odometerSamples: [], mphBeforeOdo: null, walkthroughDone: false, firstRunSimple: false,
 };
 
 /**
@@ -420,6 +446,132 @@ const oneOf = <T extends string>(v: unknown, allowed: readonly T[], fallback: T)
  *  up here beside the helpers above for the same reason: sanitizeDayCloses reads it on the
  *  module-load path, loadSaved → parseSaved, so it must be initialised before that runs.) */
 export const MAX_DAY_CLOSES = 40;
+
+export function sanitizeActiveDriveOdo(raw: unknown): ActiveDriveOdometer | null {
+  if (!isObj(raw)) return null;
+  const odo = raw.odo;
+  const at = raw.at;
+  if (typeof odo !== 'number' || !Number.isFinite(odo) || odo < 0 || odo > ODOMETER_MAX_VALUE) return null;
+  if (!dateable(at)) return null;
+  return { odo: Math.round(odo * 10) / 10, at };
+}
+
+export function sanitizeOdometerSamples(raw: unknown): OdometerSample[] {
+  if (!Array.isArray(raw)) return [];
+  const out: OdometerSample[] = [];
+  for (const x of raw) {
+    if (!isObj(x)) continue;
+    const startOdo = x.startOdo;
+    const endOdo = x.endOdo;
+    const driveMinutes = x.driveMinutes;
+    const recordedAt = x.recordedAt;
+    if (typeof startOdo !== 'number' || !Number.isFinite(startOdo) || startOdo < 0 || startOdo > ODOMETER_MAX_VALUE) continue;
+    if (typeof endOdo !== 'number' || !Number.isFinite(endOdo) || endOdo <= startOdo || endOdo > ODOMETER_MAX_VALUE) continue;
+    if (typeof driveMinutes !== 'number' || !Number.isFinite(driveMinutes) || driveMinutes < 1 || driveMinutes > 1440) continue;
+    if (!dateable(recordedAt)) continue;
+    const miles = Math.round((endOdo - startOdo) * 10) / 10;
+    if (miles <= 0) continue;
+    out.push({
+      startOdo: Math.round(startOdo * 10) / 10,
+      endOdo: Math.round(endOdo * 10) / 10,
+      miles,
+      driveMinutes: Math.round(driveMinutes),
+      recordedAt,
+    });
+  }
+  return out.slice(-MAX_ODOMETER_SAMPLES);
+}
+
+/** Validate a plain numeric tractor mileage reading (whole miles or tenths). */
+export function parseOdometerInput(raw: string): { ok: true; value: number } | { ok: false; error: string } {
+  const cleaned = raw.replace(/,/g, '').trim();
+  if (!cleaned) return { ok: false, error: 'Enter your tractor odometer reading, or tap Skip.' };
+  if (!/^\d+(\.\d{1})?$/.test(cleaned)) {
+    return { ok: false, error: 'Use plain numbers for tractor mileage (like 412350), or tap Skip.' };
+  }
+  const value = Number(cleaned);
+  if (!Number.isFinite(value) || value < 0 || value > ODOMETER_MAX_VALUE) {
+    return { ok: false, error: 'Enter a tractor mileage reading between 0 and 9,999,999, or tap Skip.' };
+  }
+  return { ok: true, value };
+}
+
+/** Derive tuned real average speed from recorded Drive-leg odometer pairs. */
+export function calibratedMphFromOdometer(
+  samples: readonly OdometerSample[] | undefined,
+): { mph: number; planningMph: number; totalMiles: number; totalMinutes: number; count: number } | null {
+  if (!Array.isArray(samples) || samples.length === 0) return null;
+  let totalMiles = 0;
+  let totalMinutes = 0;
+  let count = 0;
+  for (const s of samples) {
+    if (!s || !Number.isFinite(s.miles) || !Number.isFinite(s.driveMinutes) || s.miles <= 0 || s.driveMinutes < 1) continue;
+    totalMiles += s.miles;
+    totalMinutes += s.driveMinutes;
+    count++;
+  }
+  if (count === 0 || totalMinutes <= 0) return null;
+  const raw = (totalMiles / totalMinutes) * 60;
+  const mph = Math.round(Math.min(75, Math.max(25, raw)));
+  const planningMph = Math.round(Math.min(70, Math.max(40, raw)));
+  return {
+    mph,
+    planningMph,
+    totalMiles: Math.round(totalMiles * 10) / 10,
+    totalMinutes: Math.round(totalMinutes),
+    count,
+  };
+}
+
+export const ODOMETER_MIN_RAW_MPH = 10;
+export const ODOMETER_MAX_RAW_MPH = 80;
+
+/** Record a completed Drive start/end odometer pair and tune planning speed. */
+export function recordOdometerPair(
+  cur: State,
+  startOdo: number,
+  endOdo: number,
+  driveMinutes: number,
+  recordedAt: number,
+): { ok: true; patch: Partial<State>; sample: OdometerSample; cal: NonNullable<ReturnType<typeof calibratedMphFromOdometer>>; manualMphKept: boolean } | { ok: false; error: string } {
+  if (!Number.isFinite(startOdo) || !Number.isFinite(endOdo) || endOdo <= startOdo) {
+    return { ok: false, error: `Ending mileage must be higher than your starting reading (${Math.round(startOdo).toLocaleString()} mi).` };
+  }
+  if (!Number.isFinite(driveMinutes) || driveMinutes < 1) {
+    return { ok: false, error: 'Drive was under 1 minute, so pace was not updated.' };
+  }
+  const miles = Math.round((endOdo - startOdo) * 10) / 10;
+  const rawMph = (miles / driveMinutes) * 60;
+  if (rawMph < ODOMETER_MIN_RAW_MPH || rawMph > ODOMETER_MAX_RAW_MPH) {
+    return { ok: false, error: `Those readings (${miles.toLocaleString()} mi in ${Math.round(driveMinutes)} min, ~${Math.round(rawMph)} mph) look off and were not used — check the number or tap Skip.` };
+  }
+  const sample: OdometerSample = {
+    startOdo: Math.round(startOdo * 10) / 10,
+    endOdo: Math.round(endOdo * 10) / 10,
+    miles,
+    driveMinutes: Math.round(driveMinutes),
+    recordedAt,
+  };
+  const prevCal = calibratedMphFromOdometer(cur.odometerSamples);
+  const nextSamples = [...(cur.odometerSamples ?? []), sample].slice(-MAX_ODOMETER_SAMPLES);
+  const cal = calibratedMphFromOdometer(nextSamples)!;
+  // Manual-wins rule: if samples already existed and the driver moved Settings mph away from the
+  // last calibrated speed, keep recording samples without overwriting their manual mph.
+  const manualMphKept = prevCal !== null && cur.mph !== prevCal.planningMph;
+  const patch: Partial<State> = {
+    activeDriveOdo: null,
+    odometerSamples: nextSamples,
+    ...(prevCal === null ? { mphBeforeOdo: cur.mph } : {}),
+    ...(manualMphKept ? {} : { mph: cal.planningMph }),
+  };
+  return {
+    ok: true,
+    patch,
+    sample,
+    cal,
+    manualMphKept,
+  };
+}
 
 export const SPLIT_MS = ['OFF', 'SB'] as const;
 export const TRIP_UNTILS = ['OFF', 'SB', 'D', 'ON', 'CURRENT'] as const;
@@ -581,6 +733,15 @@ function parseSavedObj(rawObj: unknown): State {
     merged.lastExportAt = typeof s.lastExportAt === 'number' && Number.isFinite(s.lastExportAt) && dateable(s.lastExportAt) ? s.lastExportAt : null;
     merged.exportNudgeDismissedAt = typeof s.exportNudgeDismissedAt === 'number' && Number.isFinite(s.exportNudgeDismissedAt) && dateable(s.exportNudgeDismissedAt) ? s.exportNudgeDismissedAt : null;
     merged.iosInstallNoteDismissed = s.iosInstallNoteDismissed === true;
+    // Additive landscape-batch odometer & first-run walkthrough fields: absent/invalid always fall back cleanly.
+    merged.activeDriveOdo = sanitizeActiveDriveOdo(s.activeDriveOdo);
+    merged.odometerSamples = sanitizeOdometerSamples(s.odometerSamples);
+    merged.mphBeforeOdo = typeof s.mphBeforeOdo === 'number' && Number.isFinite(s.mphBeforeOdo)
+      ? Math.min(100, Math.max(5, s.mphBeforeOdo))
+      : null;
+    // Existing pre-walkthrough saves that already acknowledged the disclosure skip the first-run walkthrough.
+    merged.walkthroughDone = typeof s.walkthroughDone === 'boolean' ? s.walkthroughDone : merged.disclaimerAcked === true;
+    merged.firstRunSimple = s.firstRunSimple === true;
     // The day-close bookmarks (patch 13) are labels, not record — a damaged one costs the label,
     // never the log. The list is rebuilt from its well-formed entries only, the same treatment
     // the other self-sanitising fields get above; usableSave never has to reject a whole save

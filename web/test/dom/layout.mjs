@@ -2243,6 +2243,100 @@ for (const [W, H] of SIZES) {
   await ctx.close();
 }
 
+/* ---------------- (o) Landscape Rework (real Chromium: 844×390 phone landscape & 1024×768 tablet landscape) ---------------- */
+for (const [LW, LH] of [[844, 390], [1024, 768]]) {
+  const ltag = `${LW}x${LH} landscape`;
+  const ctx = await browser.newContext({ viewport: { width: LW, height: LH }, isMobile: LW < 950, hasTouch: true, deviceScaleFactor: 2, serviceWorkers: 'block' });
+  await ctx.addInitScript((save) => { try { localStorage.setItem('hos-sandbox-v1', save); } catch { /* ignore */ } }, wrapDriverSeed(seedRecord('timeline')));
+  const page = await ctx.newPage();
+  const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(ORIGIN + '/', { waitUntil: 'load' });
+  await page.waitForSelector('#root *');
+  await unlockSplashInBrowser(page);
+  await page.waitForTimeout(250);
+  await page.evaluate(() => document.fonts && document.fonts.ready);
+
+  // 1) Now tab: 2-column landscape layout, zero horizontal overflow, horizontal single-row status dock
+  const nowM = await page.evaluate(() => {
+    const pg = document.querySelector('section.page-now.is-active');
+    const mainCol = pg?.querySelector('.now-col-main')?.getBoundingClientRect();
+    const sideCol = pg?.querySelector('.now-col-side')?.getBoundingClientRect();
+    const dockBtns = [...(pg?.querySelectorAll('.dock .status-buttons button') ?? [])].map((b) => b.getBoundingClientRect());
+    const dockMore = pg?.querySelector('.dock button.dock-more')?.getBoundingClientRect();
+    return {
+      hasCols: !!mainCol && !!sideCol,
+      twoCol: !!mainCol && !!sideCol && sideCol.left >= mainCol.right - 2 && Math.abs(sideCol.top - mainCol.top) < 20,
+      dockRow: dockBtns.length === 4 && !!dockMore && Math.abs(dockBtns[0].top - dockMore.top) < 16,
+      over: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    };
+  });
+  ok(`${ltag} (o) Now: 2-column landscape cockpit (.now-col-main left of .now-col-side), horizontal status dock, zero overflow`,
+    nowM.hasCols && nowM.twoCol && nowM.dockRow && !nowM.over, JSON.stringify(nowM));
+
+  // 2) Log tab: wide 24-hour RODS graph centerpiece (760x134), wide width, day navigation works, zero overflow
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('nav.tabs button')].find((x) => x.textContent.includes('Log'));
+    b?.click();
+  });
+  await page.waitForTimeout(450);
+  await page.waitForFunction(() => { const m = document.querySelector('main'), p = document.querySelector('.page-log.is-active'); return !!m && !!p && Math.abs(m.scrollLeft - p.offsetLeft) <= 2; }, null, { timeout: 2000 }).catch(() => {});
+  const logM = await page.evaluate(() => {
+    const pg = document.querySelector('section.page-log.is-active');
+    const svg = pg?.querySelector('svg.grid');
+    const r = svg?.getBoundingClientRect();
+    const hours = svg?.querySelectorAll('text.grid-hour').length ?? 0;
+    const title0 = pg?.querySelector('.daynav-title')?.textContent?.trim() ?? '';
+    return {
+      wideAttr: svg?.getAttribute('data-grid-wide'),
+      viewBox: svg?.getAttribute('viewBox'),
+      width: r ? Math.round(r.width) : 0,
+      height: r ? Math.round(r.height) : 0,
+      aspect: r && r.height > 0 ? +(r.width / r.height).toFixed(2) : 0,
+      hours,
+      title0,
+      over: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    };
+  });
+  await page.click('.page-log button[aria-label="Previous day"]');
+  await page.waitForTimeout(340);
+  const logPrevTitle = await page.evaluate(() => document.querySelector('section.page-log .daynav-title')?.textContent?.trim() ?? '');
+  await page.click('.page-log button[aria-label="Next day"]');
+  await page.waitForTimeout(340);
+  ok(`${ltag} (o) Log: wide 24-hour RODS graph centerpiece (760x134, width >= 600px, aspect > 4:1, >=12 hour ticks), day arrows cycle days, zero overflow`,
+    logM.wideAttr === '1' && logM.viewBox === '0 0 760 134' && logM.width >= 600 && logM.aspect > 4.0 && logM.hours >= 12 && logPrevTitle !== logM.title0 && !logM.over,
+    JSON.stringify({ logM, logPrevTitle }));
+
+  // 3) Plan tab: multi-column tool deck (3-up Right now / This week), zero overflow
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('nav.tabs button')].find((x) => x.textContent.includes('Plan'));
+    b?.click();
+  });
+  await page.waitForTimeout(450);
+  const planM = await page.evaluate(() => {
+    const pg = document.querySelector('section.page-plan.is-active');
+    const nowRack = [...(pg?.querySelectorAll('.plan-rack[data-plan-group="now"] > .plan-item') ?? [])].map((el) => el.getBoundingClientRect());
+    const threeAcross = nowRack.length === 3 && Math.abs(nowRack[0].top - nowRack[1].top) < 8 && Math.abs(nowRack[1].top - nowRack[2].top) < 8 && nowRack[2].left > nowRack[1].right - 2;
+    return { count: nowRack.length, threeAcross, over: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+  });
+  ok(`${ltag} (o) Plan: multi-column landscape tool deck (3-across Right now rack), zero overflow`,
+    planM.threeAcross && !planM.over, JSON.stringify(planM));
+
+  // 4) More / Settings room: 2-column bento grid, zero overflow
+  await page.evaluate(() => document.querySelector('header.top button[aria-label="Settings"]')?.click());
+  await page.waitForTimeout(320);
+  const setM = await page.evaluate(() => {
+    const pg = document.querySelector('section.page-settings.is-active');
+    const cards = [...(pg?.querySelectorAll('.settings-grid > .card') ?? [])].map((el) => el.getBoundingClientRect());
+    const twoAcross = cards.length >= 2 && Math.abs(cards[0].top - cards[1].top) < 8 && cards[1].left >= cards[0].right - 2;
+    return { count: cards.length, twoAcross, over: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+  });
+  ok(`${ltag} (o) More/Settings: 2-column landscape grid, zero overflow`,
+    setM.twoAcross && !setM.over, JSON.stringify(setM));
+
+  ok(`${ltag} (o) no page errors`, errors.length === 0, errors.join(' | '));
+  await ctx.close();
+}
+
 await browser.close(); server.close();
 for (const r of res) console.log(`${r.pass ? 'PASS' : 'FAIL'} ${r.name}${r.pass ? '' : '  — ' + r.info}`);
 const fails = res.filter((r) => !r.pass).length;

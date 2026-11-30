@@ -28,16 +28,19 @@ import {
   useStore, setState, useNow, allSegments, loggedSegments, toInput, fromInput, clock, clockFull, dur, hrs, STATUS_LABEL, STATUS_COLOR, segLabel as storeSegLabel, BREAK_NOTE, exportState, applySegmentEdit, adjustCurrentStart, absorbCurrentStart, placeEntry, dropCurrentPatch, type Absorbed, statusBeingLeft, readMinutesAgo, type AdjustStartProblem, sanitizeBreaks, breakNote, noteFits, MAX_BREAKS, type BreakPreset, isValidTimeZone, listedZone, zoneLabel, zoneShort, zonePair, screenTheme, TIME_ZONES, deviceTz, applyImportedState, draftResets, applyTheme, effectiveTheme, devicePrefersDark, chooseTheme, historyBasis, historyDays, cycleBasis, applyDayPatch, dayPatchOverflow, stamp, meaningfulGaps, statusTap, dayClosePatch, reopenDayPatch, dayCloseFor, dayCloseToday, currentRunStart, joinDisplayRows, applyEldSeed, synthesizeEldSeed, splitEstimateActive, cycleParamsOf, type EldClocks, readEldEntry, driftCheck, planDriftFill, compareDayTotals, loggedDayTotals, DRIFT_NOTE, type DriftComparison, type DriftFillPlan, type DriftDayWindow, type DayTotalsComparison, type DayTotalDiff, ELD_SEED_NOTE, latestLegalDeparture, smallestRestFix, whyLever, DEFAULT_TRIP, DEFAULT_SPLIT, DEFAULT_LOADCHECK, DEFAULT_WEEK_LOAD, DEFAULT_WEEK_PLAN, WEEK_MAX_LOADS, sanitizeWeekPlan, type State, type TripDraft, type SplitDraft, type LoadCheckDraft, type WeekPlanDraft, type WeekLoadDraft, type WeekHomeTarget, type Theme, nowMin, importProblem, INITIAL_STATE, getState, dateable, sanitizeDayCloses, sanitizeConfig, SIM_KEY,
   useActiveDriver, getActiveDriverName, registerSessionHooks, setIntroBypassForTest, setDriverGateBypassForTest, isIntroBypassedForTest, reloadVaultFromStorage, syncActiveUndoRaw,
   getIosInstallNoteDismissed, dismissIosInstallNote,
+  parseOdometerInput, calibratedMphFromOdometer, recordOdometerPair,
 } from './store.ts';
 import { driverFileSlug, driverInitials } from './drivers.ts';
 import {
   LaunchIntro, DriverSettingsCard, DisclosureModal, CLOCK14_DISCLAIMER_TEXT,
+  FirstRunWalkthrough, buildSampleShift, WALKTHROUGH_STEPS,
   INTRO_VIDEO_SRC, INTRO_DURATION_MS, INTRO_FADE_IN_DELAY_MS, INTRO_FADE_IN_MS, INTRO_FADE_OUT_MS, INTRO_FADE_OUT_START_MS, INTRO_HARD_TIMEOUT_MS,
 } from './driver-ui.tsx';
 import { EldGuideFlow } from './eldguides-ui.tsx';
 export {
   setIntroBypassForTest, setDriverGateBypassForTest, reloadVaultFromStorage,
   getIosInstallNoteDismissed, dismissIosInstallNote,
+  buildSampleShift, WALKTHROUGH_STEPS,
   INTRO_VIDEO_SRC, INTRO_DURATION_MS, INTRO_FADE_IN_DELAY_MS, INTRO_FADE_IN_MS, INTRO_FADE_OUT_MS, INTRO_FADE_OUT_START_MS, INTRO_HARD_TIMEOUT_MS,
 };
 import { clampDayStartMinute, safeRulesConfig, formatDayStartHM, dayStartWord } from './carrierday.ts';
@@ -1067,6 +1070,141 @@ function Sheet({ title, children, onBack, focusKey, slideUp = false, closing: cl
   );
 }
 
+/* ============================================================ optional tractor odometer prompts */
+
+export type OdoPromptState =
+  | { phase: 'enter'; startedAt: number }
+  | { phase: 'exit'; startedAt: number; endedAt: number; driveMinutes: number; startOdo: number | null };
+
+let odoPromptNow: OdoPromptState | null = null;
+let odoNoticeNow: string | null = null;
+const odoSubs = new Set<() => void>();
+const notifyOdo = () => odoSubs.forEach((f) => f());
+
+export function getOdoPrompt(): OdoPromptState | null { return odoPromptNow; }
+export function setOdoPrompt(p: OdoPromptState | null) { odoPromptNow = p; notifyOdo(); }
+export function setOdoNotice(msg: string | null) { odoNoticeNow = msg; notifyOdo(); }
+export function dismissOdoPrompt() { odoPromptNow = null; notifyOdo(); }
+
+function useOdoPrompt(): { prompt: OdoPromptState | null; notice: string | null } {
+  const [, force] = useState(0);
+  useEffect(() => {
+    const f = () => force((x) => x + 1);
+    odoSubs.add(f);
+    return () => { odoSubs.delete(f); };
+  }, []);
+  return { prompt: odoPromptNow, notice: odoNoticeNow };
+}
+
+function OdometerPrompt({ s, drive = false }: { s: State; drive?: boolean }) {
+  const { prompt, notice } = useOdoPrompt();
+  const [val, setVal] = useState('');
+  const valRef = useRef('');
+  const [err, setErr] = useState<string | null>(null);
+  const key = prompt ? `${prompt.phase}-${prompt.startedAt}-${prompt.phase === 'exit' ? prompt.endedAt : ''}` : '';
+  const prevKeyRef = useRef(key);
+  if (prevKeyRef.current !== key) {
+    prevKeyRef.current = key;
+    valRef.current = '';
+    setVal('');
+    setErr(null);
+  }
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setOdoNotice(null), 6500);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  const promptMatchesState = prompt
+    && (prompt.phase === 'enter'
+      ? s.current?.status === 'D' && s.current.since === prompt.startedAt
+      : s.current?.status !== 'D');
+  const showPrompt = !!(promptMatchesState && (!drive || prompt.phase === 'enter'));
+  if (!showPrompt && !notice) return null;
+
+  if (!showPrompt && notice) {
+    return (
+      <div class={`odo-notice${drive ? ' is-drive' : ''}`} role="status" data-odometer-notice="1">
+        <span class="small">{notice}</span>
+        <button type="button" class="mini" onClick={() => setOdoNotice(null)}>OK</button>
+      </div>
+    );
+  }
+  if (!prompt) return null;
+
+  const isEnter = prompt.phase === 'enter';
+  const startOdo = prompt.phase === 'exit' ? prompt.startOdo : null;
+
+  const onSave = (e: Event) => {
+    e.preventDefault();
+    const parsed = parseOdometerInput(valRef.current || val);
+    if (!parsed.ok) { setErr(parsed.error); return; }
+    setErr(null);
+    if (isEnter) {
+      setState({ activeDriveOdo: { odo: parsed.value, at: prompt.startedAt } });
+      setOdoPrompt(null);
+      setOdoNotice(`Saved starting mileage ${parsed.value.toLocaleString()} mi.`);
+      return;
+    }
+    if (startOdo === null) {
+      setOdoPrompt(null);
+      setOdoNotice(`Noted ${parsed.value.toLocaleString()} mi — enter both start and end readings on a drive to tune your planning pace.`);
+      return;
+    }
+    const res = recordOdometerPair(getState(), startOdo, parsed.value, prompt.driveMinutes, prompt.endedAt);
+    if (!res.ok) { setErr(res.error); return; }
+    setState(res.patch);
+    setOdoPrompt(null);
+    setOdoNotice(
+      res.manualMphKept
+        ? `Logged ${res.sample.miles.toLocaleString()} mi in ${dur(res.sample.driveMinutes)} — keeping your manual ${getState().mph} mph setting.`
+        : `Logged ${res.sample.miles.toLocaleString()} mi in ${dur(res.sample.driveMinutes)} — planning pace tuned to ${res.cal.planningMph} mph.`,
+    );
+  };
+
+  const onSkip = () => {
+    setErr(null);
+    setOdoPrompt(null);
+  };
+
+  return (
+    <form
+      class={`odo-prompt${drive ? ' is-drive' : ''}`}
+      data-odometer-prompt={prompt.phase}
+      onSubmit={onSave}
+    >
+      <div class="odo-prompt-head">
+        <b>{isEnter ? 'Tractor mileage (optional)' : 'Ending tractor mileage (optional)'}</b>
+        <span class="muted small">
+          {isEnter
+            ? 'Optional — skip anytime. Planning tools get more accurate if used.'
+            : startOdo !== null
+              ? `Optional — skip anytime. Started at ${startOdo.toLocaleString()} mi; your ending reading tunes the planning tools.`
+              : 'Optional — skip anytime. Planning tools get more accurate if used.'}
+        </span>
+      </div>
+      <div class="odo-prompt-row">
+        <input
+          type="number"
+          class="num odo-input"
+          inputMode="numeric"
+          min={0}
+          max={9999999}
+          step="any"
+          placeholder={startOdo !== null ? String(Math.round(startOdo + 50)) : 'Odometer mi'}
+          aria-label={isEnter ? 'Starting tractor mileage reading (optional)' : 'Ending tractor mileage reading (optional)'}
+          data-odometer-input="1"
+          value={val}
+          onInput={(e) => { const v = (e.target as HTMLInputElement).value; valRef.current = v; setVal(v); if (err) setErr(null); }}
+        />
+        <button type="submit" class="mini primary" data-odometer-save="1">Save</button>
+        <button type="button" class="mini" data-odometer-skip="1" onClick={onSkip}>Skip</button>
+      </div>
+      {err && <p class="warnbox small odo-err" data-odometer-err="1">{err}</p>}
+    </form>
+  );
+}
+
 /* ============================================================ status taps */
 
 /**
@@ -1094,9 +1232,36 @@ export function tapStatus(st: DutyStatus, note?: string, minutesAgo = 0): boolea
   // value says whether the tap landed; nothing about what it does changed.)
   if (minutesAgo > 0 && cur.current && at <= cur.current.since) return false;
   if (!statusTap(cur, st, note, at)) return false;
+  const prevCur = cur.current;
+  const enteringDrive = prevCur?.status !== 'D' && st === 'D';
+  const exitingDrive = prevCur?.status === 'D' && st !== 'D';
+  const prevStartOdo = cur.activeDriveOdo && prevCur && cur.activeDriveOdo.at === prevCur.since ? cur.activeDriveOdo.odo : null;
   undoable(`${segLabel(st, note)} since ${clock(at, false)}`, () => {
-    setState((c) => statusTap(c, st, note, at) ?? {});
+    setState((c) => {
+      const base = statusTap(c, st, note, at);
+      if (!base) return {};
+      return {
+        ...base,
+        ...(enteringDrive || exitingDrive ? { activeDriveOdo: null } : {}),
+        ...(c.walkthroughDone === false || c.firstRunSimple ? { walkthroughDone: true, firstRunSimple: false } : {}),
+      };
+    });
   });
+  if (enteringDrive) {
+    setOdoNotice(null);
+    setOdoPrompt({ phase: 'enter', startedAt: at });
+  } else if (exitingDrive && prevCur) {
+    setOdoNotice(null);
+    setOdoPrompt({
+      phase: 'exit',
+      startedAt: prevCur.since,
+      endedAt: at,
+      driveMinutes: Math.max(0, at - prevCur.since),
+      startOdo: prevStartOdo,
+    });
+  } else {
+    setOdoPrompt(null);
+  }
   // C1 (taste, 2026-11-20): never pop the read-aloud question on a Driving tap — that is the
   // moment the truck is about to roll. Ask it once on Now after the first non-Driving status
   // tap instead; Driving taps stay uninterrupted, and the switch stays under More → Driving alerts.
@@ -1262,6 +1427,11 @@ export function adjustStartNow(newSince: number, absorb = false): string | null 
   // Details peek pinned to the new start before setState runs so showsDrivingView does not flip
   // mid-apply and unmount SinceSheet.
   const wasPeeked = cur.current?.status === 'D' && peekSince === cur.current.since;
+  const moveOdo = (c: State): Partial<State> => (
+    c.current?.status === 'D' && c.activeDriveOdo && c.activeDriveOdo.at === c.current.since
+      ? { activeDriveOdo: { odo: c.activeDriveOdo.odo, at: newSince } }
+      : {}
+  );
   // Patch L1 item 4b: with the driver's one confirmation (`absorb`), a start that reaches back
   // over the status being left — or across another entry — takes that stretch in instead of
   // being refused. Without it the plain operation's guards stand exactly as before.
@@ -1270,16 +1440,22 @@ export function adjustStartNow(newSince: number, absorb = false): string | null 
     if (!r.ok) return adjustStartProblemText(r.problem, cur, now);
     if (wasPeeked) setDrivingPeek(newSince);
     undoable(`${segLabel(cur.current!.status, cur.current!.note)} since ${clock(newSince, false)}`, () => {
-      setState((c) => { const x = absorbCurrentStart(c, newSince, now); return x.ok ? x.patch : {}; });
+      setState((c) => { const x = absorbCurrentStart(c, newSince, now); return x.ok ? { ...x.patch, ...moveOdo(c) } : {}; });
     });
+    if (odoPromptNow?.phase === 'enter' && cur.current?.status === 'D' && odoPromptNow.startedAt === cur.current.since) {
+      setOdoPrompt({ phase: 'enter', startedAt: newSince });
+    }
     return null;
   }
   const r = adjustCurrentStart(cur, newSince, now);
   if (!r.ok) return adjustStartProblemText(r.problem, cur, now);
   if (wasPeeked) setDrivingPeek(newSince);
   undoable(`${segLabel(cur.current!.status, cur.current!.note)} since ${clock(newSince, false)}`, () => {
-    setState((c) => { const x = adjustCurrentStart(c, newSince, now); return x.ok ? x.patch : {}; });
+    setState((c) => { const x = adjustCurrentStart(c, newSince, now); return x.ok ? { ...x.patch, ...moveOdo(c) } : {}; });
   });
+  if (odoPromptNow?.phase === 'enter' && cur.current?.status === 'D' && odoPromptNow.startedAt === cur.current.since) {
+    setOdoPrompt({ phase: 'enter', startedAt: newSince });
+  }
   return null;
 }
 
@@ -2584,7 +2760,11 @@ function WelcomeBackChip({ w, now }: { w: WelcomeBack; now: number }) {
   );
 }
 
-function NowTab({ s, now, ev, again, onExitPeek }: { s: State; now: number; ev: FullEvaluation; again: DriveAgain | null; onExitPeek: () => void }) {
+function NowTab({
+  s, now, ev, again, onExitPeek, sampleShift = false, isLandscape = false,
+}: {
+  s: State; now: number; ev: FullEvaluation; again: DriveAgain | null; onExitPeek: () => void; sampleShift?: boolean; isLandscape?: boolean;
+}) {
   const warn = ev.shift.notes.filter((n) => n.startsWith('⚠'));
   const active = [ev.shift.exceptionKeys.adverse !== null ? 'Adverse conditions' : '', ev.shift.exceptionKeys.sixteen !== null ? '16-hour day' : ''].filter(Boolean);
   /** Today's day-close bookmark, when the day stands closed (patch 13; the store's one rule). */
@@ -2739,136 +2919,178 @@ function NowTab({ s, now, ev, again, onExitPeek }: { s: State; now: number; ev: 
     }, 220);
     return () => clearTimeout(t);
   }, [dayPhase]);
+  const simpleFirstRun = !!(s.firstRunSimple && historyBasis(s, now) === 'fresh');
   return (
     <>
       {drivingPeeked(s) && <button class="wide" onClick={onExitPeek}>‹ Back to the driving view</button>}
       {snap && !preview && <span class="pv-snapmark" aria-hidden="true" />}
-      <CardSwitchCtx.Provider value={<NowCardSwitch value={s.nowCard} />}>
-      {timeline ? (
-        preview
-          ? <PreviewCard s={s} now={now} basis={basis} t={preview.t} cont={preview.cont}
-              onCont={(c) => setPv({ t: preview.t, cont: c })}
-              onStep={(d) => setPv({ t: previewInBounds(preview.t + d, now) ? preview.t + d : preview.t, cont: preview.cont })}
-              onBack={backToNow} onTrack={enterPreview} />
-          : ev.driveNow > 0 || !again
-          ? <TimelineDrive key={s.nowCard} s={s} now={now} ev={ev} basis={basis} onTrack={onTrack} dissolve={cardDissolve} />
-          : <RestHero key={s.nowCard} s={s} now={now} ev={ev} again={again} dissolve={cardDissolve} tail={<TimeAxis from={now} lanes={comebackLanes(s, ev, again, l3?.sbAt ?? null, l3 ? () => openSheet({ kind: 'lever', lever: l3 }) : undefined)} hazard={status === 'ON' || status === 'D'} twin={comebackTwin(ev, again, l3?.sbAt ?? null)} onTrack={onTrack} />} />
-      ) : (
-        ev.driveNow > 0 || !again
-          ? <HeroDrive key={s.nowCard} ev={ev} basis={basis} dissolve={cardDissolve} />
-          : <RestHero key={s.nowCard} s={s} now={now} ev={ev} again={again} dissolve={cardDissolve} />
-      )}
-      </CardSwitchCtx.Provider>
-      {/* The scrubber's entry without the picture (the axis is aria-hidden): one plain
-          button for a screen reader or a keyboard, into the same preview. */}
-      {canPreview && !preview && <button class="vh" onClick={() => enterPreview(now + PREVIEW_STEP_MIN)}>Preview a later time</button>}
+      <div class="now-col-main">
+        {sampleShift && !preview && (
+          <div class="sample-shift-bar" data-sample-shift="1" role="status">
+            <span class="sample-shift-badge">Sample shift</span>
+            <span class="small muted">Example clocks — your ELD is the official record.</span>
+            <button type="button" class="mini" data-sample-use-eld="1" onClick={() => openSheet({ kind: 'quickstart', mode: 'screenshot' })}>Use my clocks</button>
+          </div>
+        )}
+        <CardSwitchCtx.Provider value={<NowCardSwitch value={s.nowCard} />}>
+        {timeline ? (
+          preview
+            ? <PreviewCard s={s} now={now} basis={basis} t={preview.t} cont={preview.cont}
+                onCont={(c) => setPv({ t: preview.t, cont: c })}
+                onStep={(d) => setPv({ t: previewInBounds(preview.t + d, now) ? preview.t + d : preview.t, cont: preview.cont })}
+                onBack={backToNow} onTrack={enterPreview} />
+            : ev.driveNow > 0 || !again
+            ? <TimelineDrive key={s.nowCard} s={s} now={now} ev={ev} basis={basis} onTrack={onTrack} dissolve={cardDissolve} />
+            : <RestHero key={s.nowCard} s={s} now={now} ev={ev} again={again} dissolve={cardDissolve} tail={<TimeAxis from={now} lanes={comebackLanes(s, ev, again, l3?.sbAt ?? null, l3 ? () => openSheet({ kind: 'lever', lever: l3 }) : undefined)} hazard={status === 'ON' || status === 'D'} twin={comebackTwin(ev, again, l3?.sbAt ?? null)} onTrack={onTrack} />} />
+        ) : (
+          ev.driveNow > 0 || !again
+            ? <HeroDrive key={s.nowCard} ev={ev} basis={basis} dissolve={cardDissolve} />
+            : <RestHero key={s.nowCard} s={s} now={now} ev={ev} again={again} dissolve={cardDissolve} />
+        )}
+        </CardSwitchCtx.Provider>
+        {/* The scrubber's entry without the picture (the axis is aria-hidden): one plain
+            button for a screen reader or a keyboard, into the same preview. */}
+        {canPreview && !preview && <button class="vh" onClick={() => enterPreview(now + PREVIEW_STEP_MIN)}>Preview a later time</button>}
+        {/* Reimagine: the four clocks sit directly under the answer they explain (dial mode;
+            on the Timeline the lanes are the clocks). */}
+        {!timeline && <Meters ev={ev} />}
+        {/* The one-time Timeline chip (decision C1-A): an existing install — a save holding
+            a record — that is still on the dial sees it once, under the hero. Either tap
+            answers it for good; the More → Planning switch is the standing way back. */}
+        {!timeline && !s.nowCardAsked && (s.segments.length > 0 || s.current !== null) && (
+          <div class="newcard">
+            <span><b>New:</b> your limits on a timeline</span>
+            <span class="newcard-btns">
+              <button class="mini primary" onClick={() => setNowCard('timeline')}>Show me</button>
+              <button class="mini" onClick={() => setState({ nowCardAsked: true })}>Keep the dial</button>
+            </span>
+          </div>
+        )}
+        {!simpleFirstRun && timeline && !preview && <LeverChips chips={chips} />}
+        {/* M5: never in a preview (and never in the driving view, which does not render NowTab). */}
+        {welcome && !preview && <WelcomeBackChip w={welcome} now={now} />}
+        {/* Optional tractor mileage prompt (landscape batch): non-blocking, single-tap skippable. */}
+        {!preview && <OdometerPrompt s={s} />}
+      </div>
       {/* Rail 2: while a preview is up, everything else on Now is inert and dimmed, so a
           real-now number never sits beside a preview number unmarked. The wrapper makes
           no box of its own (display: contents), so the dock's sticky slot is unchanged. */}
       <div class={preview ? 'now-rest pv-dim' : 'now-rest'} inert={preview ? true : undefined}>
-      {/* Reimagine: the four clocks sit directly under the answer they explain (dial mode;
-          on the Timeline the lanes are the clocks). */}
-      {!timeline && <Meters ev={ev} />}
-      {/* The one-time Timeline chip (decision C1-A): an existing install — a save holding
-          a record — that is still on the dial sees it once, under the hero. Either tap
-          answers it for good; the More → Planning switch is the standing way back. */}
-      {!timeline && !s.nowCardAsked && (s.segments.length > 0 || s.current !== null) && (
-        <div class="newcard">
-          <span><b>New:</b> your limits on a timeline</span>
-          <span class="newcard-btns">
-            <button class="mini primary" onClick={() => setNowCard('timeline')}>Show me</button>
-            <button class="mini" onClick={() => setState({ nowCardAsked: true })}>Keep the dial</button>
-          </span>
+      {simpleFirstRun ? (
+        <div class="now-col-side">
+          <section class="card first-run-questions" data-first-run-questions="1">
+            <h2>Three quick questions</h2>
+            <div class="first-run-q-list">
+              <button type="button" class="plan-item" data-first-run-q="why" onClick={() => openSheet({ kind: 'why' })}>
+                <span class="plan-icon"><Icon d={I.info} size={24} /></span>
+                <span class="plan-text"><b>Why do I stop at {clock(ev.mustStopBy, false)}?</b><span class="muted small">See which of the four HOS clocks stops you first.</span></span>
+                <Icon d={I.next} />
+              </button>
+              <button type="button" class="plan-item" data-first-run-q="eld" onClick={() => openSheet({ kind: 'quickstart', mode: 'screenshot' })}>
+                <span class="plan-icon"><Icon d={I.share} size={24} /></span>
+                <span class="plan-text"><b>How do I use my real clocks?</b><span class="muted small">Snap an ELD screenshot or type your four clocks — nothing leaves this phone.</span></span>
+                <Icon d={I.next} />
+              </button>
+              <button type="button" class="plan-item" data-first-run-q="plan" onClick={() => setState({ tab: 'plan' })}>
+                <span class="plan-icon"><Icon d={I.plan} size={24} /></span>
+                <span class="plan-text"><b>Check a load or sleeper split?</b><span class="muted small">Open Plan for load checks, sleeper splits, and hours coming back.</span></span>
+                <Icon d={I.next} />
+              </button>
+            </div>
+            <button type="button" class="wide first-run-more-btn" data-show-all-tools="1" onClick={() => setState({ firstRunSimple: false })}>
+              Show all tools &amp; shift actions
+            </button>
+          </section>
         </div>
-      )}
-      {timeline && !preview && <LeverChips chips={chips} />}
-      {/* M5: never in a preview (and never in the driving view, which does not render NowTab). */}
-      {welcome && !preview && <WelcomeBackChip w={welcome} now={now} />}
-      {/* Receptionfix Scope 4 item 18: one-time dismissible iOS Safari non-standalone warning. */}
-      {!preview && isIosSafariNonStandalone() && !getIosInstallNoteDismissed() && (
-        <div class="ios-install-note warnbox small" role="note" data-ios-install-note="1">
-          <span>Add Clock 14 to your Home Screen — Safari can erase web-app data after about a week.</span>
-          <button type="button" class="mini" data-ios-install-dismiss="1" onClick={() => dismissIosInstallNote()}>Got it</button>
-        </div>
-      )}
-      {/* Receptionfix Scope 2 item 9 & B1 (receptionfix2): prominent ELD screenshot refresh front door.
-          Fresh logs launch QuickStartSheet (screenshot mode) to seed; populated logs route into
-          DriftSheet (screenshot mode) so a mid-week check compares against the ELD without wiping rows. */}
-      {!preview && (
-        <button
-          type="button"
-          class="plan-item eld-shot-cta"
-          data-eld-screenshot-btn="1"
-          onClick={(e) => {
-            if (historyBasis(s, now) === 'fresh') openSheet({ kind: 'quickstart', mode: 'screenshot' });
-            else openMorphSheet({ kind: 'drift', mode: 'screenshot' }, e.currentTarget);
-          }}
-        >
-          <span class="plan-icon"><Icon d={I.share} size={24} /></span>
-          <span class="plan-text">
-            <b>Refresh from ELD screenshot</b>
-            <span class="muted small">Snap your ELD clocks screen — read on this phone, never uploaded.</span>
-          </span>
-          <Icon d={I.next} />
-        </button>
-      )}
-      {/* The record's notices ride under the answer as one-line chips (patch 16, P2): the hero
-          leads the screen now — in the cab and in the 3 a.m. review alike, the wrap-up business
-          (splitting, ending the day) waits below the number it wraps up. */}
-      <Notices ev={ev} now={now} s={s} strip />
-      {timeline ? <SplitPairChip ev={ev} /> : <SplitPairLine ev={ev} />}
-      {/* Declutter (Lorico, 2026-11-20): the load check lives on Plan only, not Now. */}
-      <Card title="Last 24 hours"><Grid segments={allSegments(s, now)} from={now - 1440} to={now} /></Card>
-      {/* Navy1 UI overhaul (B3): group post-graph shift actions into one cohesive cab control card
-          instead of four mismatched loose buttons, keeping every control, class, and 64px floor intact. */}
-      <section class="card shift-actions-card">
-        <h2>Shift actions</h2>
-        <div class="shift-actions-list">
-          {/* The drift check (patch 9): one number from the ELD, compared against the app's own.
-              Only on a real record — on the DEMO clock there is no day to compare, and the DEMO
-              notice already offers the quick start that creates one. */}
-          {historyBasis(s, now) !== 'fresh' && (
-            <button class="plan-item" onClick={(e) => openMorphSheet({ kind: 'drift' }, e.currentTarget)}>
-              <span class="plan-icon"><Icon d={I.check} size={26} /></span>
-              <span class="plan-text"><b>Check against my ELD</b><span class="muted small">One number lines this app up with your ELD.</span></span>
+      ) : (
+        <div class="now-col-side">
+          {/* Receptionfix Scope 4 item 18: one-time dismissible iOS Safari non-standalone warning. */}
+          {!preview && isIosSafariNonStandalone() && !getIosInstallNoteDismissed() && (
+            <div class="ios-install-note warnbox small" role="note" data-ios-install-note="1">
+              <span>Add Clock 14 to your Home Screen — Safari can erase web-app data after about a week.</span>
+              <button type="button" class="mini" data-ios-install-dismiss="1" onClick={() => dismissIosInstallNote()}>Got it</button>
+            </div>
+          )}
+          {/* Receptionfix Scope 2 item 9 & B1 (receptionfix2): prominent ELD screenshot refresh front door.
+              Fresh logs launch QuickStartSheet (screenshot mode) to seed; populated logs route into
+              DriftSheet (screenshot mode) so a mid-week check compares against the ELD without wiping rows. */}
+          {!preview && (
+            <button
+              type="button"
+              class="plan-item eld-shot-cta"
+              data-eld-screenshot-btn="1"
+              onClick={(e) => {
+                if (historyBasis(s, now) === 'fresh') openSheet({ kind: 'quickstart', mode: 'screenshot' });
+                else openMorphSheet({ kind: 'drift', mode: 'screenshot' }, e.currentTarget);
+              }}
+            >
+              <span class="plan-icon"><Icon d={I.share} size={24} /></span>
+              <span class="plan-text">
+                <b>Refresh from ELD screenshot</b>
+                <span class="muted small">Snap your ELD clocks screen — read on this phone, never uploaded.</span>
+              </span>
               <Icon d={I.next} />
             </button>
           )}
-          {/* Patch 19: the status the driver is in, with the way to fix when it started — the
-              after-the-fact door for a tap made late (or early). The Log's live row says
-              "change it on Now"; this is where. */}
-          {s.current && (
-            <button class="rowbtn" onClick={(e) => openMorphSheet({ kind: 'since' }, e.currentTarget)}>
-              <span><span class="muted">{segLabel(s.current.status, s.current.note)} since {clock(s.current.since)}</span><br /><b>Fix the start time</b></span>
-              <Icon d={I.next} />
-            </button>
-          )}
-          <button class="rowbtn" onClick={(e) => openMorphSheet({ kind: 'exceptions' }, e.currentTarget)}>
-            <span><span class="muted">Exceptions this shift</span><br /><b>{active.length ? active.join(' · ') : 'None'}</b></span>
-            <Icon d={I.next} />
-          </button>
-          {/* End my day (patch 13; D19 audit): ONE control once closed (Reopen); asks Off Duty or Sleeper before closing. */}
-          {historyBasis(s, now) !== 'fresh' && (closedToday ? (
-            <div class={`row undo${daySwapIn ? ' day-swap-in' : ''}`}>
-              <span>Day closed · {clock(closedToday.at, false)} · {segLabel(s.current?.status ?? 'OFF', s.current?.note)}</span>
-              <button class="mini" onClick={() => reopenDay(now)}>Reopen</button>
+          {/* The record's notices ride under the answer as one-line chips (patch 16, P2): the hero
+              leads the screen now — in the cab and in the 3 a.m. review alike, the wrap-up business
+              (splitting, ending the day) waits below the number it wraps up. */}
+          <Notices ev={ev} now={now} s={s} strip />
+          {timeline ? <SplitPairChip ev={ev} /> : <SplitPairLine ev={ev} />}
+          {/* Declutter (Lorico, 2026-11-20): the load check lives on Plan only, not Now. */}
+          <Card title="Last 24 hours"><Grid segments={allSegments(s, now)} from={now - 1440} to={now} wide={isLandscape} /></Card>
+          {/* Navy1 UI overhaul (B3): group post-graph shift actions into one cohesive cab control card
+              instead of four mismatched loose buttons, keeping every control, class, and 64px floor intact. */}
+          <section class="card shift-actions-card">
+            <h2>Shift actions</h2>
+            <div class="shift-actions-list">
+              {/* The drift check (patch 9): one number from the ELD, compared against the app's own.
+                  Only on a real record — on the DEMO clock there is no day to compare, and the DEMO
+                  notice already offers the quick start that creates one. */}
+              {historyBasis(s, now) !== 'fresh' && (
+                <button class="plan-item" onClick={(e) => openMorphSheet({ kind: 'drift' }, e.currentTarget)}>
+                  <span class="plan-icon"><Icon d={I.check} size={26} /></span>
+                  <span class="plan-text"><b>Check against my ELD</b><span class="muted small">One number lines this app up with your ELD.</span></span>
+                  <Icon d={I.next} />
+                </button>
+              )}
+              {/* Patch 19: the status the driver is in, with the way to fix when it started — the
+                  after-the-fact door for a tap made late (or early). The Log's live row says
+                  "change it on Now"; this is where. */}
+              {s.current && (
+                <button class="rowbtn" onClick={(e) => openMorphSheet({ kind: 'since' }, e.currentTarget)}>
+                  <span><span class="muted">{segLabel(s.current.status, s.current.note)} since {clock(s.current.since)}</span><br /><b>Fix the start time</b></span>
+                  <Icon d={I.next} />
+                </button>
+              )}
+              <button class="rowbtn" onClick={(e) => openMorphSheet({ kind: 'exceptions' }, e.currentTarget)}>
+                <span><span class="muted">Exceptions this shift</span><br /><b>{active.length ? active.join(' · ') : 'None'}</b></span>
+                <Icon d={I.next} />
+              </button>
+              {/* End my day (patch 13; D19 audit): ONE control once closed (Reopen); asks Off Duty or Sleeper before closing. */}
+              {historyBasis(s, now) !== 'fresh' && (closedToday ? (
+                <div class={`row undo${daySwapIn ? ' day-swap-in' : ''}`}>
+                  <span>Day closed · {clock(closedToday.at, false)} · {segLabel(s.current?.status ?? 'OFF', s.current?.note)}</span>
+                  <button class="mini" onClick={() => reopenDay(now)}>Reopen</button>
+                </div>
+              ) : endAsk ? (
+                <div class={`endday-ask${daySwapIn ? ' day-swap-in' : ''}`} role="group" aria-label="End the day in">
+                  <p class="endday-q"><b>End the day in…</b></p>
+                  <div class="row">
+                    <button class="primary" onClick={() => { setEndAsk(false); endDay(now, 'OFF'); }}>{STATUS_LABEL.OFF}</button>
+                    <button class="primary" onClick={() => { setEndAsk(false); endDay(now, 'SB'); }}>{STATUS_LABEL.SB}</button>
+                  </div>
+                  <button class="link" onClick={() => setEndAsk(false)}>Not yet</button>
+                </div>
+              ) : (
+                <button class={`wide${daySwapIn ? ' day-swap-in' : ''}`} onClick={() => setEndAsk(true)}>End my day</button>
+              ))}
             </div>
-          ) : endAsk ? (
-            <div class={`endday-ask${daySwapIn ? ' day-swap-in' : ''}`} role="group" aria-label="End the day in">
-              <p class="endday-q"><b>End the day in…</b></p>
-              <div class="row">
-                <button class="primary" onClick={() => { setEndAsk(false); endDay(now, 'OFF'); }}>{STATUS_LABEL.OFF}</button>
-                <button class="primary" onClick={() => { setEndAsk(false); endDay(now, 'SB'); }}>{STATUS_LABEL.SB}</button>
-              </div>
-              <button class="link" onClick={() => setEndAsk(false)}>Not yet</button>
-            </div>
-          ) : (
-            <button class={`wide${daySwapIn ? ' day-swap-in' : ''}`} onClick={() => setEndAsk(true)}>End my day</button>
-          ))}
+          </section>
+          {/* The engine's shift notes carry their own ⚠; the warnbox shape now supplies it (patch 16, P5), so the baked-in one is dropped here to keep it single. */}
+          {warn.map((n, i) => <p key={i} class="warnbox small">{n.replace(/^⚠\s*/, '')}</p>)}
         </div>
-      </section>
-      {/* The engine's shift notes carry their own ⚠; the warnbox shape now supplies it (patch 16, P5), so the baked-in one is dropped here to keep it single. */}
-      {warn.map((n, i) => <p key={i} class="warnbox small">{n.replace(/^⚠\s*/, '')}</p>)}
+      )}
       <StatusDock s={s} />
       </div>
     </>
@@ -2925,8 +3147,13 @@ function DrivingView({ s, now, ev, again, onDetails, enter = false }: { s: State
   // 'calm', not 'ok': .ok is the app-wide green-text class and turned the whole screen green.
   const level = ev.driveNow <= 0 ? 'bad' : ev.driveNow <= 60 ? 'warn' : 'calm';
   const left = dur(ev.driveNow);
+  const { prompt: odoP, notice: odoN } = useOdoPrompt();
+  const hasOdo = !!(
+    (odoP?.phase === 'enter' && s.current?.status === 'D' && s.current.since === odoP.startedAt)
+    || odoN
+  );
   return (
-    <main class={`drive ${level}${enter ? ' drive-enter' : ''}`} aria-live="polite">
+    <main class={`drive ${level}${enter ? ' drive-enter' : ''}`} data-has-odo-prompt={hasOdo ? '1' : undefined} aria-live="polite">
       <div class="top-row">
         <span class="pill" style={`--led: ${STATUS_COLOR.D}`}>{segLabel('D', s.current?.note)} · {dur(now - currentRunStart(s, now))}</span>
         <span class="top-right">
@@ -2935,22 +3162,25 @@ function DrivingView({ s, now, ev, again, onDetails, enter = false }: { s: State
           <button class="drive-details" onClick={onDetails}>Details</button>
         </span>
       </div>
-      <div class="drive-body">
-        <Sign kind={level === 'bad' ? 'stop' : level === 'warn' ? 'warn' : 'go'}>{level === 'bad' ? 'Out of hours' : level === 'warn' ? 'Under 1 hour' : 'Hours left'}</Sign>
-        <Dial share={bindingShare(ev)} hours={bindingHours(ev)} tone={level} size={320} basis={ringBasis(s, now, ev)}>
-          <div class="drive-label">{level === 'bad' ? 'Out of driving time' : 'Driving left'}</div>
-          <div class={`drive-num ${left.length > 4 ? '' : 'short'}`}>{left}</div>
-        </Dial>
-        <div class="drive-head">{level === 'bad' ? 'Park as soon as it is safe' : level === 'warn' ? 'Plan where you\u2019ll park' : `Stop by ${clockFull(ev.mustStopBy)}`}</div>
-        <div class="drive-why">{level === 'bad' ? `Over the ${alertReason(ev)}` : level === 'warn' ? `Stop by ${clockFull(ev.mustStopBy)} · ${bindingLabel(ev)}` : bindingSentence(ev)}</div>
-        {level === 'bad' && again?.off != null && <div class="drive-why">Off duty from now: drive again at <b>{clock(again.off)}</b></div>}
-      </div>
-      <div class="drive-foot">
-        {/* D3 (audit): a Driving tap gets the same 8-second undo as every other status tap —
-            a pocket tap of Driving no longer needs a trip to the Log to repair. */}
-        <StatusUndoChip drive />
-        <div class="drive-note">{s.keepAwake ? 'Screen stays on' : 'Screen may lock'} · {soundNote(s.alertsOn, audioReady())}</div>
-        <button class="drive-stop" onClick={(e) => openMorphSheet({ kind: 'status' }, e.currentTarget)}>I've stopped</button>
+      <div class="drive-stage">
+        <div class="drive-body">
+          <Sign kind={level === 'bad' ? 'stop' : level === 'warn' ? 'warn' : 'go'}>{level === 'bad' ? 'Out of hours' : level === 'warn' ? 'Under 1 hour' : 'Hours left'}</Sign>
+          <Dial share={bindingShare(ev)} hours={bindingHours(ev)} tone={level} size={320} basis={ringBasis(s, now, ev)}>
+            <div class="drive-label">{level === 'bad' ? 'Out of driving time' : 'Driving left'}</div>
+            <div class={`drive-num ${left.length > 4 ? '' : 'short'}`}>{left}</div>
+          </Dial>
+          <div class="drive-head">{level === 'bad' ? 'Park as soon as it is safe' : level === 'warn' ? 'Plan where you\u2019ll park' : `Stop by ${clockFull(ev.mustStopBy)}`}</div>
+          <div class="drive-why">{level === 'bad' ? `Over the ${alertReason(ev)}` : level === 'warn' ? `Stop by ${clockFull(ev.mustStopBy)} · ${bindingLabel(ev)}` : bindingSentence(ev)}</div>
+          {level === 'bad' && again?.off != null && <div class="drive-why">Off duty from now: drive again at <b>{clock(again.off)}</b></div>}
+        </div>
+        <div class="drive-foot">
+          <OdometerPrompt s={s} drive />
+          {/* D3 (audit): a Driving tap gets the same 8-second undo as every other status tap —
+              a pocket tap of Driving no longer needs a trip to the Log to repair. */}
+          <StatusUndoChip drive />
+          <div class="drive-note">{s.keepAwake ? 'Screen stays on' : 'Screen may lock'} · {soundNote(s.alertsOn, audioReady())}</div>
+          <button class="drive-stop" onClick={(e) => openMorphSheet({ kind: 'status' }, e.currentTarget)}>I've stopped</button>
+        </div>
       </div>
     </main>
   );
@@ -3160,9 +3390,9 @@ function QuickStartSheet({ s, now, mode, closing = false }: { s: State; now: num
     const actual = eldActualClocks(clocks, evAfter, cur.config.shortHaul);
     // B1 (receptionfix2): wrap every reseed over a non-empty log in undoable(...) so Undo restores all prior rows.
     if (cur.segments.length > 0) {
-      undoable(SEED_UNDO_LABEL, () => setState({ ...patch, current: null }));
+      undoable(SEED_UNDO_LABEL, () => setState({ ...patch, current: null, walkthroughDone: true, firstRunSimple: false }));
     } else {
-      setState({ ...patch, current: null });
+      setState({ ...patch, current: null, walkthroughDone: true, firstRunSimple: false });
     }
     setReplaceConfirm(null);
     setDone({ notes, clocks, actual, at: now });
@@ -3366,6 +3596,7 @@ function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: num
   const [found, setFound] = useState<{ check: DriftComparison; at: number; eld: number } | null>(null);
   const [totalsFound, setTotalsFound] = useState<DayTotalsComparison | null>(null);
   const [filled, setFilled] = useState<{ plan: DriftFillPlan; after: DriftComparison } | null>(null);
+  const [dayRolled, setDayRolled] = useState(false);
   const [shotBusy, setShotBusy] = useState(false);
   const [shotNote, setShotNote] = useState<string | null>(null);
   const [shotErr, setShotErr] = useState<string | null>(null);
@@ -3608,7 +3839,33 @@ function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: num
     );
   }
 
+  const isStaleCarrierDay = (refAt?: number): boolean => {
+    const cur = getState();
+    const liveNow = cur.nowOverride ?? nowMin();
+    const liveDayStart = carrierDayStart(liveNow, safeRulesConfig(cur.config));
+    if (dayWindow && dayWindow.start !== liveDayStart) return true;
+    if (refAt !== undefined && carrierDayStart(refAt, safeRulesConfig(cur.config)) !== liveDayStart) return true;
+    return false;
+  };
+
+  if (dayRolled) {
+    return (
+      <Sheet title="Check against my ELD" closing={closing}>
+        <div data-drift-day-rolled="1">
+          {dayBanner}
+          <p><b>Your carrier day rolled over.</b></p>
+          <p class="small">This compare sheet was opened before the new carrier day started, so no driving was added for the previous day. Close this sheet and run a fresh compare on the Log if you still want to check today — or compare the previous day's totals.</p>
+          <div class="row"><button class="primary" data-first onClick={() => openSheet(null)}>{day ? 'Back to Log' : 'Close'}</button></div>
+        </div>
+      </Sheet>
+    );
+  }
+
   const compare = () => {
+    if (dayWindow && isStaleCarrierDay()) {
+      setDayRolled(true);
+      return;
+    }
     const [hs, ms] = txt;
     if (hs.trim() === '' && ms.trim() === '') { setErr('Type the drive time left your ELD shows — hours and minutes.'); return; }
     // Whole numbers only (patch 9.2, store.ts: readEldEntry): this parse used to round,
@@ -3681,7 +3938,7 @@ function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: num
           <>
             <p class="small">It fits as Driving, {clock(plan.start)} → {clock(plan.end)}, in the unlogged stretch before what you did next{plan.remainder > 0 ? <> — only {dur(plan.filled)} of the {dur(-check.gap)} fits there; the rest needs a look in the Log</> : ''}. It goes on the Log marked “{DRIFT_NOTE}”, and Undo there takes it back out.</p>
             <div class="row">
-              <button class="primary" data-first onClick={() => { const r = dayWindow ? addDriftFill(eld, at, dayWindow) : addDriftFill(eld, at); if (r) setFilled({ plan: r.plan, after: r.after }); }}>Add the missing driving</button>
+              <button class="primary" data-first onClick={() => { if (isStaleCarrierDay(at)) { setDayRolled(true); return; } const r = dayWindow ? addDriftFill(eld, at, dayWindow) : addDriftFill(eld, at); if (r) setFilled({ plan: r.plan, after: r.after }); }}>Add the missing driving</button>
               <button onClick={() => openSheet(null)}>Not now</button>
             </div>
           </>
@@ -3996,13 +4253,19 @@ export function gridHourLabel(m: number, tz?: string): string {
   return hh === '00' ? 'M' : hh === '12' ? 'N' : String(Number(hh));
 }
 
-function Grid({ segments, from, to, tz, mark }: { segments: Segment[]; from: number; to: number; tz?: string; mark?: { start: number; end: number } }) {
+function Grid({ segments, from, to, tz, mark, wide = false }: { segments: Segment[]; from: number; to: number; tz?: string; mark?: { start: number; end: number }; wide?: boolean }) {
   const rows: DutyStatus[] = ['OFF', 'SB', 'D', 'ON'];
-  // Reimagine: 14 more units of height for the hour ruler under the four rows; the rows
-  // themselves sit exactly where they did.
-  const W = 360, H = 102, left = 34, rowH = 18;
-  const x = (m: number) => left + ((Math.min(Math.max(m, from), to) - from) / (to - from)) * (W - left - 4);
-  const rowY = (st: DutyStatus) => 12 + rows.indexOf(st) * rowH + 9;
+  // Portrait keeps exact 360x102 geometry; landscape renders a panoramic 760x134 24-hour RODS instrument
+  // with 2-hour ruler labels and half-hour marks across all four duty lines.
+  const W = wide ? 760 : 360;
+  const H = wide ? 134 : 102;
+  const left = wide ? 44 : 34;
+  const rightPad = wide ? 10 : 4;
+  const topY = wide ? 14 : 12;
+  const rowH = wide ? 24 : 18;
+  const lineEnd = topY + rows.length * rowH;
+  const x = (m: number) => left + ((Math.min(Math.max(m, from), to) - from) / (to - from)) * (W - left - rightPad);
+  const rowY = (st: DutyStatus) => topY + rows.indexOf(st) * rowH + rowH / 2;
   // The paper log's line is ONE line: where one status hands over to the next, a vertical
   // stroke joins the two rows — the stair-step every driver has drawn with a ruler.
   const shown = segments.filter((s) => s.end > from && s.start < to).slice().sort((a, b) => a.start - b.start);
@@ -4013,17 +4276,20 @@ function Grid({ segments, from, to, tz, mark }: { segments: Segment[]; from: num
       : [];
   });
   const ticks = gridTicks(from, to, tz);
+  const halfTicks = wide ? ticks.slice(0, -1).map((t) => t.m + 30).filter((m) => m < to) : [];
+  const labelTicks = wide ? ticks.filter((t, i) => t.major || i % 2 === 0) : ticks.filter((t) => t.major);
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} class="grid">
-      {rows.map((r, i) => <g key={r}><text x={2} y={12 + i * rowH + 8} class="grid-label">{r}</text><line x1={left} x2={W - 4} y1={12 + i * rowH + 9} y2={12 + i * rowH + 9} class="grid-line" /></g>)}
-      {ticks.map((t, i) => <line key={i} x1={x(t.m)} x2={x(t.m)} y1={10} y2={82} class={t.major ? 'grid-tick major' : 'grid-tick'} />)}
-      {ticks.filter((t) => t.major).map((t, i) => <text key={`h${i}`} x={x(t.m)} y={97} text-anchor={x(t.m) > W - 20 ? 'end' : x(t.m) < left + 8 ? 'start' : 'middle'} class="grid-hour">{gridHourLabel(t.m, tz)}</text>)}
+    <svg viewBox={`0 0 ${W} ${H}`} class={wide ? 'grid grid-wide' : 'grid'} data-grid-wide={wide ? '1' : undefined}>
+      {rows.map((r, i) => <g key={r}><text x={wide ? 6 : 2} y={wide ? topY + i * rowH + rowH / 2 + 4 : 12 + i * rowH + 8} class="grid-label">{r}</text><line x1={left} x2={W - rightPad} y1={topY + i * rowH + rowH / 2} y2={topY + i * rowH + rowH / 2} class="grid-line" /></g>)}
+      {halfTicks.map((m, i) => <line key={`hf${i}`} x1={x(m)} x2={x(m)} y1={topY} y2={lineEnd - 2} class="grid-tick half" />)}
+      {ticks.map((t, i) => <line key={i} x1={x(t.m)} x2={x(t.m)} y1={topY - 2} y2={lineEnd - 2} class={t.major ? 'grid-tick major' : 'grid-tick'} />)}
+      {labelTicks.map((t, i) => <text key={`h${i}`} x={x(t.m)} y={wide ? H - 8 : 97} text-anchor={x(t.m) > W - 20 ? 'end' : x(t.m) < left + 8 ? 'start' : 'middle'} class={t.major ? 'grid-hour major' : 'grid-hour'}>{gridHourLabel(t.m, tz)}</text>)}
       {steps.map((st, i) => <line key={`s${i}`} class="grid-step" x1={x(st.at)} x2={x(st.at)} y1={st.y1} y2={st.y2} stroke-dasharray={st.dashed ? '3 3' : undefined} />)}
       {segments.filter((s) => s.end > from && s.start < to).map((s, i) => {
-        const y = 12 + rows.indexOf(s.status) * rowH + 9;
-        return <line key={i} class={`s-${s.status}`} x1={x(s.start)} x2={x(s.end)} y1={y} y2={y} stroke-width={6} stroke-dasharray={s.tentative ? '4 3' : s.note === ELD_SEED_NOTE ? '2 2' : undefined} />;
+        const y = rowY(s.status);
+        return <line key={i} class={`s-${s.status}`} x1={x(s.start)} x2={x(s.end)} y1={y} y2={y} stroke-width={wide ? 7 : 6} stroke-dasharray={s.tentative ? '4 3' : s.note === ELD_SEED_NOTE ? '2 2' : undefined} />;
       })}
-      {mark && mark.end > from && mark.start < to && <rect class="grid-mark" x={x(mark.start) - 2} y={6} width={Math.max(4, x(mark.end) - x(mark.start) + 4)} height={74} rx={3} />}
+      {mark && mark.end > from && mark.start < to && <rect class="grid-mark" x={x(mark.start) - 2} y={wide ? topY - 4 : 6} width={Math.max(4, x(mark.end) - x(mark.start) + 4)} height={rows.length * rowH + 2} rx={3} />}
     </svg>
   );
 }
@@ -4115,10 +4381,14 @@ function useUndo(): Undo | null {
 export function undoLast(): boolean {
   const u = currentUndo();
   if (!u) { setUndo(null); return false; }
+  setOdoPrompt(null);
+  setOdoNotice(null);
   if (u.after.current?.status === 'D' && u.before.current?.status === 'D' && peekSince === u.after.current.since) {
     setDrivingPeek(u.before.current.since);
   }
-  setState({ ...u.before });
+  const curOdo = getState().activeDriveOdo ?? null;
+  const keepOdo = u.before.current?.status === 'D' && curOdo !== null && curOdo.at === u.before.current.since;
+  setState({ ...u.before, activeDriveOdo: keepOdo ? curOdo : null });
   setUndo(null);
   return true;
 }
@@ -4204,6 +4474,11 @@ export function dropCurrent(): boolean {
  * "ELD shows more" direction, and never writes at all when the two already agree.
  */
 export function addDriftFill(eldLeftMin: number, now: number, day?: DriftDayWindow): { row: Segment; plan: DriftFillPlan; check: DriftComparison; after: DriftComparison } | null {
+  if (day) {
+    const curState = getState();
+    const liveNow = curState.nowOverride ?? nowMin();
+    if (day.start !== carrierDayStart(liveNow, safeRulesConfig(curState.config))) return null;
+  }
   const check = driftCheck(getState(), eldLeftMin, now, day);
   if (check.verdict !== 'missing') return null;
   const plan = planDriftFill(getState(), -check.gap, now, day);
@@ -4224,8 +4499,26 @@ export function startOver(now: number) {
  * while the day already stands closed does nothing at all — no state change, no undo entry.
  */
 export function endDay(now: number, as: 'OFF' | 'SB' = 'OFF') {
-  if (!dayClosePatch(getState(), now)) return;
-  undoable('Closed the day', () => setState((cur) => endDayPatch(cur, now, as) ?? {}));
+  const prev = getState();
+  if (!dayClosePatch(prev, now)) return;
+  const exitingDrive = prev.current?.status === 'D';
+  const prevCur = prev.current;
+  const prevStartOdo = prev.activeDriveOdo && prevCur && prev.activeDriveOdo.at === prevCur.since ? prev.activeDriveOdo.odo : null;
+  undoable('Closed the day', () => setState((cur) => {
+    const patch = endDayPatch(cur, now, as);
+    if (!patch) return {};
+    return { ...patch, ...(exitingDrive ? { activeDriveOdo: null } : {}) };
+  }));
+  if (exitingDrive && prevCur) {
+    setOdoNotice(null);
+    setOdoPrompt({
+      phase: 'exit',
+      startedAt: prevCur.since,
+      endedAt: now,
+      driveMinutes: Math.max(0, now - prevCur.since),
+      startOdo: prevStartOdo,
+    });
+  }
 }
 /**
  * D19 (audit): the close in the status the driver actually ends the day in. The store's
@@ -4299,7 +4592,11 @@ function isLogSwipeControlTarget(t: EventTarget | null): boolean {
  * edit panel — the small Edit and × buttons (25×28px) are gone, and delete lives inside the panel,
  * with undo. The resolved timeline and the overlap and violation reports are unchanged.
  */
-function LogTab({ s, now, ev, notices, isActive = true }: { s: State; now: number; ev: FullEvaluation; notices?: ComponentChildren; isActive?: boolean }) {
+function LogTab({
+  s, now, ev, notices, isActive = true, sampleSegments = null, isLandscape = false,
+}: {
+  s: State; now: number; ev: FullEvaluation; notices?: ComponentChildren; isActive?: boolean; sampleSegments?: Segment[] | null; isLandscape?: boolean;
+}) {
   const [back, setBack] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
   const swipeRef = useRef<{ x: number; y: number; maxDy: number } | null>(null);
@@ -4471,20 +4768,22 @@ function LogTab({ s, now, ev, notices, isActive = true }: { s: State; now: numbe
    * displayed as a single "PC" row running to now — the clocks were right, the label was not, and it
    * overstated PC time on the driver's own log (cover-note §6, round 5).
    */
-  const resolved = joinDisplayRows(normalize(allSegments(s, now), { merge: false }));
+  const baseSegs = sampleSegments ?? allSegments(s, now);
+  const resolved = joinDisplayRows(normalize(baseSegs, { merge: false }));
   lastGridSnapRef.current = { from: day.start, to: day.end, tz: s.config.timeZone, segments: resolved };
   const totals: Record<DutyStatus, number> = { OFF: 0, SB: 0, D: 0, ON: 0 };
   for (const x of resolved) totals[x.status] += x.end - x.start;
   // The shown day's totals, from the same resolved timeline, clipped to the day and to now.
   const dayTotals: Record<DutyStatus, number> = { OFF: 0, SB: 0, D: 0, ON: 0 };
   for (const x of resolved) if (!x.tentative) dayTotals[x.status] += Math.max(0, Math.min(x.end, day.end, now) - Math.max(x.start, day.start));
-  const dayRows = [...s.segments, ...s.tentative].filter((x) => x.end > day.start && x.start < day.end).sort((a, b) => b.start - a.start);
+  const rawList = sampleSegments ?? [...s.segments, ...s.tentative];
+  const dayRows = rawList.filter((x) => x.end > day.start && x.start < day.end).sort((a, b) => b.start - a.start);
   // Gemini round, item A: the open entry is a row of this list whenever it is drawn (same gate
   // as the row below), so the title counts it too — "Entries on this day (0)" sat over a live row.
-  const liveRow = !!(s.current && s.current.since < day.end && back === 0);
+  const liveRow = !sampleSegments && !!(s.current && s.current.since < day.end && back === 0);
   const entryCount = dayRows.length + (liveRow ? 1 : 0);
   // P2 (audit): the holes between logged rows on this day, said in the list where they are.
-  const holes = logHoles(s, now, day.start, day.end);
+  const holes = sampleSegments ? [] : logHoles(s, now, day.start, day.end);
   const listed: ({ seg: Segment } | { g: { start: number; end: number } })[] = [...dayRows.map((seg) => ({ seg })), ...holes.map((g) => ({ g }))]
     .sort((a, b) => ('g' in b ? b.g.start : b.seg.start) - ('g' in a ? a.g.start : a.seg.start));
 
@@ -4496,7 +4795,9 @@ function LogTab({ s, now, ev, notices, isActive = true }: { s: State; now: numbe
           <div class="daynav-title"><b>{back === 0 ? `Today, ${dayName}` : dayName}</b><span class="muted small">Carrier day from {formatDayStartHM(s.config)}{twoZones ? <> {s.config.timeZone} · {clock(day.start)} on this phone</> : null}</span></div>
           <button class="icon-btn" aria-label="Next day" disabled={back === 0} onClick={() => setBack((b) => Math.max(0, b - 1))}><Icon d={I.next} /></button>
         </div>
-        <p class="muted small log-scratchpad-note" data-log-scratchpad="1">Planning scratchpad — your ELD is the record.</p>
+        <p class="muted small log-scratchpad-note" data-log-scratchpad="1">
+          {sampleSegments ? 'Sample shift — example grid, your ELD is the record.' : 'Planning scratchpad — your ELD is the record.'}
+        </p>
         <section class="card log-graph-card" data-log-swipe-zone="grid" {...daySwipeProps}>
           {/* The resolved timeline, as the clocks read it: drawn raw, a break added inside a drive showed the
               drive running straight through it, on top of the break (log editor redesign, 2026-10-13). */}
@@ -4510,7 +4811,7 @@ function LogTab({ s, now, ev, notices, isActive = true }: { s: State; now: numbe
               class={gridSlide ? `log-grid-pane log-grid-enter-${gridSlide.dir}` : 'log-grid-pane'}
               onAnimationEnd={(e) => { if (gridSlide && e.target === e.currentTarget) clearGridSlide(gridSlide.seq); }}
             >
-              <Grid segments={resolved} from={day.start} to={day.end} tz={s.config.timeZone} />
+              <Grid segments={resolved} from={day.start} to={day.end} tz={s.config.timeZone} wide={isLandscape} />
             </div>
             {gridSlide && (
               <div
@@ -4518,7 +4819,7 @@ function LogTab({ s, now, ev, notices, isActive = true }: { s: State; now: numbe
                 class={`log-grid-pane log-grid-outgoing log-grid-exit-${gridSlide.dir}`}
                 aria-hidden="true"
               >
-                <Grid segments={gridSlide.outSegments} from={gridSlide.outFrom} to={gridSlide.outTo} tz={gridSlide.outTz} />
+                <Grid segments={gridSlide.outSegments} from={gridSlide.outFrom} to={gridSlide.outTo} tz={gridSlide.outTz} wide={isLandscape} />
               </div>
             )}
           </div>
@@ -4565,7 +4866,7 @@ function LogTab({ s, now, ev, notices, isActive = true }: { s: State; now: numbe
                 </button>
               )}
               {listed.map((it, i) => 'g' in it ? <HoleRow key={`h${it.g.start}`} g={it.g} /> : (() => { const seg = it.seg; const ek = logEntryKey(seg); return (
-                <button key={i} class={`entry${morphSourceKey === ek ? ' is-morph-source' : ''}`} aria-label={`Edit ${seg.tentative ? 'what-if ' : ''}${describe(seg)}`} data-entry-key={ek} onClick={(e) => openLogEntryEditor({ kind: 'edit', seg }, ek, e.currentTarget)}>
+                <button key={i} class={`entry${morphSourceKey === ek ? ' is-morph-source' : ''}`} aria-label={sampleSegments ? `Sample entry ${describe(seg)}` : `Edit ${seg.tentative ? 'what-if ' : ''}${describe(seg)}`} data-entry-key={ek} onClick={(e) => { if (sampleSegments) { openSheet({ kind: 'quickstart', mode: 'screenshot' }); return; } openLogEntryEditor({ kind: 'edit', seg }, ek, e.currentTarget); }}>
                   <span class={seg.note === ELD_SEED_NOTE ? 'dot eld-dot' : 'dot'} style={{ background: STATUS_COLOR[seg.status], color: STATUS_COLOR[seg.status] }} />
                   <span><b>{segLabel(seg.status, seg.note)}{seg.tentative ? ' (what-if)' : ''}</b><span class="muted small">{clock(seg.start)} → {clock(seg.end)}</span>
                     {/* D11 (audit): the quick start's rows say where they came from — an estimate
@@ -5886,6 +6187,23 @@ function PlanTab({ s, now, ev, isActive = true }: { s: State; now: number; ev: F
       <Icon d={I.next} />
     </button>
   );
+  const simplePlan = !!(s.firstRunSimple && historyBasis(s, now) === 'fresh');
+  if (simplePlan) {
+    return (
+      <>
+        <h1 class="screen-title">Plan</h1>
+        <p class="muted small tool-sub">Start with the three everyday questions — extra tools are one tap away.</p>
+        <div class="plan-rack plan-simple-rack" data-plan-simple="1">
+          {item('load', I.truck, 'Can I take this load?', 'Four quick questions, get a yes or no.')}
+          {item('split', I.bunk, 'Plan a sleeper split', 'Try the two breaks before you take them.')}
+          {item('recap', I.recap, 'Hours coming back', `When your ${ev.cycle.limit / 60}-hour hours return, day by day.`)}
+        </div>
+        <button type="button" class="wide first-run-more-btn" data-plan-show-all="1" onClick={() => setState({ firstRunSimple: false })}>
+          Show all planning tools
+        </button>
+      </>
+    );
+  }
   return (
     <>
       <h1 class="screen-title">Plan</h1>
@@ -10249,6 +10567,8 @@ function MilesTimeSheet({ k, closing = false }: { k: Extract<SheetKind, { kind: 
  * overhead. Session-only state (zero new localStorage keys); shared ClockPick for cutoff time.
  */
 function MilesTab({ s, now, onBack }: { s: State; now: number; onBack: () => void }) {
+  const odoCal = useMemo(() => calibratedMphFromOdometer(s.odometerSamples), [s.odometerSamples]);
+  const initialMph = odoCal ? Math.max(MILES_MIN_MPH, Math.min(MILES_MAX_MPH, odoCal.mph)) : MILES_DEFAULT_MPH;
   const [milesAlreadyRun, setMilesAlreadyRun] = useState<number>(MILES_DEFAULT_RUN);
   const [runText, setRunText] = useState<string>(String(MILES_DEFAULT_RUN));
   const [runNote, setRunNote] = useState<string | null>(null);
@@ -10257,9 +10577,17 @@ function MilesTab({ s, now, onBack }: { s: State; now: number; onBack: () => voi
   const [goalText, setGoalText] = useState<string>(String(MILES_DEFAULT_GOAL));
   const [goalNote, setGoalNote] = useState<string | null>(null);
 
-  const [mph, setMph] = useState<number>(MILES_DEFAULT_MPH);
-  const [mphText, setMphText] = useState<string>(String(MILES_DEFAULT_MPH));
+  const [mph, setMph] = useState<number>(initialMph);
+  const [mphText, setMphText] = useState<string>(String(initialMph));
   const [mphNote, setMphNote] = useState<string | null>(null);
+  const [mphTouched, setMphTouched] = useState<boolean>(false);
+  useEffect(() => {
+    if (!mphTouched && odoCal) {
+      const next = Math.max(MILES_MIN_MPH, Math.min(MILES_MAX_MPH, odoCal.mph));
+      setMph(next);
+      setMphText(String(next));
+    }
+  }, [odoCal?.mph, mphTouched]);
 
   const [overheadMinutes, setOverheadMinutes] = useState<number>(MILES_DEFAULT_OVERHEAD_MIN);
   const [cutoffDow, setCutoffDow] = useState<number>(MILES_DEFAULT_CUTOFF_DOW);
@@ -10308,6 +10636,7 @@ function MilesTab({ s, now, onBack }: { s: State; now: number; onBack: () => voi
   };
 
   const onMphInput = (raw: string) => {
+    setMphTouched(true);
     setMphText(raw);
     const t = raw.trim();
     if (t === '') {
@@ -10526,6 +10855,7 @@ function MilesTab({ s, now, onBack }: { s: State; now: number; onBack: () => voi
             </div>
             <p class="muted small" style="margin:0">
               Your real average speed — not your truck's governor setting.
+              {odoCal ? ` Tuned from tractor odometer (${odoCal.mph} mph across ${fmtMilesNum(odoCal.totalMiles)} mi).` : ''}
             </p>
             <input
               id="miles-mph-input"
@@ -12779,7 +13109,7 @@ function SettingsTab({
     }).catch((err) => setIoNote(`Could not read that file: ${err instanceof Error ? err.message : String(err)}`));
   };
   return (
-    <>
+    <div class="settings-grid">
       <DriverSettingsCard driverName={driverName} />
       {/* D18 (audit): the one-release "Hours coming back has moved to Plan ›" row is retired. */}
       <Card title="Rules">
@@ -12809,6 +13139,26 @@ function SettingsTab({
       </Card>
       <Card title="Planning">
         <Slider label="Net average speed" value={s.mph} min={40} max={70} step={1} onChange={(v) => setState({ mph: v })} fmt={(v) => `${v} mph`} unit="mph" />
+        {(() => {
+          const odoCal = calibratedMphFromOdometer(s.odometerSamples);
+          if (!odoCal || s.mph !== odoCal.planningMph) return null;
+          return (
+            <div class="row odo-cal-row" data-odometer-cal="1">
+              <span class="muted small">Tuned from tractor odometer: <b>{odoCal.planningMph} mph</b> ({odoCal.count} {odoCal.count === 1 ? 'drive' : 'drives'}, {odoCal.totalMiles.toLocaleString()} mi).</span>
+              <button
+                type="button"
+                class="mini"
+                data-odometer-reset="1"
+                onClick={() => setState((cur) => ({
+                  odometerSamples: [],
+                  activeDriveOdo: null,
+                  mphBeforeOdo: null,
+                  ...(typeof cur.mphBeforeOdo === 'number' && Number.isFinite(cur.mphBeforeOdo) ? { mph: cur.mphBeforeOdo } : {}),
+                }))}
+              >Reset odometer</button>
+            </div>
+          );
+        })()}
         <label>Main card on Now<Toggle options={NOW_CARD_OPTIONS} value={s.nowCard} onChange={(v) => setNowCard(v)} /></label>
         <Help label="Timeline or Dial?"><p class="muted small">Timeline shows your limits as lanes ending at their clock times, so you can see which one ends first. Dial is the gauge the app has always had. The driving view keeps the dial either way.</p></Help>
         <label>Screen<Toggle options={[['day', 'Day'], ['night', 'Night'], ['winddown', 'Wind-down']]} value={effectiveTheme(s, devicePrefersDark())} onChange={(v) => chooseTheme(v as Theme)} /></label>
@@ -12851,7 +13201,7 @@ function SettingsTab({
         {ioNote && <p class="muted small">{ioNote}</p>}
         <button class="danger" onClick={() => openSheet({ kind: 'confirm', what: 'startover' })}>Start over: fresh 10-hour rest ending now</button>
         <p class="muted small">Undo is on the Log until your next change.</p>
-        <button class="danger" onClick={() => openSheet({ kind: 'confirm', what: 'erase' })}>Erase all data</button>
+        <button class="danger" onClick={() => openSheet({ kind: 'confirm', what: 'erase' })}>Erase my log</button>
         <p class="muted small">Everything stays on this phone. Nothing is uploaded.</p>
       </Card>
       <Card title="About">
@@ -12869,7 +13219,7 @@ function SettingsTab({
           <p class="muted small">For trying the app against a made-up time. Anything you change while it is set is thrown away when you go back to the real clock, and alerts never sound while it is set.</p>
         </Card>
       )}
-    </>
+    </div>
   );
 }
 
@@ -12943,12 +13293,12 @@ function ConfirmSheet({ s, now, what, closing = false }: { s: State; now: number
     );
   }
   return (
-    <Sheet title="Erase everything on this phone?" closing={closing}>
+    <Sheet title="Erase your log on this phone?" closing={closing}>
       <p><b>This can't be undone.</b> Your log ({s.segments.length} {s.segments.length === 1 ? 'entry' : 'entries'}), your what-if rows and your day closes are deleted. Your settings stay.</p>
       <button class="wide" onClick={() => setNote(`Download requested: ${downloadExport(s)}. Check your browser's downloads — the app cannot confirm the file reached your device.`)}>Export a copy first</button>
       {note && <p class="muted small">{note}</p>}
-      <button class="primary wide" data-first onClick={() => openSheet(null)}>Keep my data</button>
-      <button class="danger wide" onClick={() => { eraseAll(); openSheet(null); }}>Erase everything</button>
+      <button class="primary wide" data-first onClick={() => openSheet(null)}>Keep my log</button>
+      <button class="danger wide" onClick={() => { eraseAll(); openSheet(null); }}>Erase my log</button>
     </Sheet>
   );
 }
@@ -12964,7 +13314,9 @@ export function acknowledgeDisclaimer() {
     ? { disclaimerAcked: true }
     : {
         disclaimerAcked: true,
-        ...(cur.segments.length === 0 && cur.tentative.length === 0 && !cur.current ? { nowCard: 'timeline' as const } : {}),
+        ...(cur.segments.length === 0 && cur.tentative.length === 0 && !cur.current
+          ? { nowCard: 'timeline' as const, walkthroughDone: false, firstRunSimple: true }
+          : { walkthroughDone: true, firstRunSimple: false }),
       }));
 }
 
@@ -13142,6 +13494,24 @@ function isSheetVisibleForContext(k: SheetKind, s: State, driveUp: boolean, roll
 const rafOf = (cb: () => void): number => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => cb()) : (setTimeout(cb, 0) as unknown as number));
 const cancelRafOf = (id: number): void => { if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id); else clearTimeout(id as unknown as ReturnType<typeof setTimeout>); };
 const prefersReducedMotion = (): boolean => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const LANDSCAPE_QUERY = '(orientation: landscape) and (min-width: 600px)';
+function useIsLandscape(): boolean {
+  const read = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(LANDSCAPE_QUERY).matches;
+  const [land, setLand] = useState<boolean>(read);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(LANDSCAPE_QUERY);
+    const sync = () => setLand(mq.matches);
+    sync();
+    mq.addEventListener?.('change', sync);
+    window.addEventListener('resize', sync);
+    return () => {
+      mq.removeEventListener?.('change', sync);
+      window.removeEventListener('resize', sync);
+    };
+  }, []);
+  return land;
+}
 
 /** Wire per-driver session isolation hooks into store.ts (called once at module load, after all helpers exist). */
 registerSessionHooks({
@@ -13169,6 +13539,8 @@ registerSessionHooks({
     openMilesPlanner(false);
     setDrivingPeek(null);
     setPrintReport(null);
+    setOdoPrompt(null);
+    setOdoNotice(null);
     clearWeekHubCache();
     setTestingUnlocked(false);
     welcomeCheck(INITIAL_STATE, 0, null);
@@ -13384,11 +13756,22 @@ function AppShell({ driverName }: { driverName: string }) {
   // without the observer.
   // evaluate() runs outside every tab's error boundary, so a throw here used to blank the whole app on
   // every launch (bug report C2). Catch it and offer a way out instead.
-  const result = useMemo(() => {
+  const isLandscape = useIsLandscape();
+  const [walkStep, setWalkStep] = useState(1);
+  const freshNow = historyBasis(s, now) === 'fresh';
+  const sampleShiftActive = !!(s.disclaimerAcked && s.firstRunSimple && s.walkthroughDone !== true && freshNow);
+  const sampleSegments = useMemo(() => (sampleShiftActive ? buildSampleShift(now) : null), [sampleShiftActive, now]);
+  const realResult = useMemo(() => {
     try { return { ev: evaluate(allSegments(s, now), { asOf: now, config: s.config }), err: null }; }
     catch (e) { return { ev: null, err: e instanceof Error ? e.message : String(e) }; }
   }, [s, now]);
+  const result = useMemo(() => {
+    if (!sampleSegments) return realResult;
+    try { return { ev: evaluate(sampleSegments, { asOf: now, config: s.config }), err: null }; }
+    catch (e) { return { ev: null, err: e instanceof Error ? e.message : String(e) }; }
+  }, [sampleSegments, realResult, now, s.config]);
   const ev = result.ev;
+  const realEv = realResult.ev;
   useDrivingAlerts(s, now, ev);
   useWakeLock(wantsWakeLock(s.keepAwake, s.current?.status));
   // Any touch is permission to make sound: unlock it on every tap (cheap, and it also wakes audio that
@@ -13556,6 +13939,7 @@ function AppShell({ driverName }: { driverName: string }) {
       </main></div>
     );
   }
+  const planEv = realEv ?? ev;
   const TAB_META: Record<string, [string, string]> = { log: ['Log', I.log], now: ['Now', I.now], plan: ['Plan', I.plan] };
   const settingsOriginPanel = navPanelOf(settingsReturnTab.current);
   const returnLabel = settingsOriginPanel === 'plan' ? 'Plan' : settingsOriginPanel === 'log' ? 'Log' : 'Now';
@@ -13726,7 +14110,7 @@ function AppShell({ driverName }: { driverName: string }) {
       case 'why': inner = <WhySheet key={mk} s={s} now={now} ev={ev} closing={sheetClosing} />; break;
       case 'exceptions': inner = <ExceptionsSheet key={mk} ev={ev} closing={sheetClosing} />; break;
       case 'lever': inner = <LeverSheet key={mk} s={s} now={now} ev={ev} lever={sh.lever} closing={sheetClosing} />; break;
-      case 'splitblock': inner = <SplitBlockSheet key={mk} s={s} now={now} ev={ev} block={sh.block} closing={sheetClosing} />; break;
+      case 'splitblock': inner = <SplitBlockSheet key={mk} s={s} now={now} ev={planEv} block={sh.block} closing={sheetClosing} />; break;
       case 'loadtime': inner = <LoadTimeSheet key={mk} s={s} now={now} field={sh.field} closing={sheetClosing} />; break;
       case 'triptime': inner = <TripTimeSheet key={mk} s={s} now={now} closing={sheetClosing} />; break;
       case 'rollouttime': inner = <RolloutTimeSheet key={mk} k={sh} now={now} closing={sheetClosing} />; break;
@@ -13764,21 +14148,21 @@ function AppShell({ driverName }: { driverName: string }) {
         <section class={`page page-plan${activeStripPanel === 'plan' ? ' is-active' : ''}`} inert={activeStripPanel !== 'plan'} aria-hidden={activeStripPanel !== 'plan'}>
           {warnbox}
           {themeNoticeCard}
-          <Notices ev={ev} now={now} s={s} />
+          <Notices ev={planEv} now={now} s={s} />
           <TabBoundary key="plan" tab="plan">
-            <PlanTab s={s} now={now} ev={ev} isActive={s.tab === 'plan' && !inRoom} />
+            <PlanTab s={s} now={now} ev={planEv} isActive={s.tab === 'plan' && !inRoom} />
           </TabBoundary>
         </section>
         <section class={`page page-now has-dock${activeStripPanel === 'now' ? ' is-active' : ''}`} inert={activeStripPanel !== 'now'} aria-hidden={activeStripPanel !== 'now'}>
           {warnbox}
           {themeNoticeCard}
           <TabBoundary key="now" tab="now">
-            <NowTab s={s} now={now} ev={ev} again={again} onExitPeek={() => { setDrivingPeek(null); redraw((x) => x + 1); }} />
+            <NowTab s={s} now={now} ev={ev} again={again} sampleShift={sampleShiftActive} isLandscape={isLandscape} onExitPeek={() => { setDrivingPeek(null); redraw((x) => x + 1); }} />
           </TabBoundary>
         </section>
         <section class={`page page-log${activeStripPanel === 'log' ? ' is-active' : ''}`} inert={activeStripPanel !== 'log'} aria-hidden={activeStripPanel !== 'log'}>
           <TabBoundary key="log" tab="log">
-            <LogTab s={s} now={now} ev={ev} isActive={s.tab === 'log' && !inRoom} notices={<>{warnbox}{themeNoticeCard}<Notices ev={ev} now={now} s={s} /></>} />
+            <LogTab s={s} now={now} ev={ev} isActive={s.tab === 'log' && !inRoom} sampleSegments={sampleSegments} isLandscape={isLandscape} notices={<>{warnbox}{themeNoticeCard}<Notices ev={ev} now={now} s={s} /></>} />
           </TabBoundary>
         </section>
       </main>
@@ -13820,7 +14204,7 @@ function AppShell({ driverName }: { driverName: string }) {
           <>
             {warnbox}
             {themeNoticeCard}
-            <Notices ev={ev} now={now} s={s} />
+            <Notices ev={planEv} now={now} s={s} />
             <TabBoundary key={`${displayedTool.tool}-${displayedTool.epoch}`} tab={displayedTool.tool}>
               {displayedTool.tool === 'myweek' && <MyWeekTab s={s} now={now} active={inPlanTool && myWeekOpen} onBack={() => openMyWeekPlanner(false)} />}
               {displayedTool.tool === 'week' && <WeekRecapTab s={s} now={now} onBack={() => openWeekPlanner(false)} />}
@@ -13831,16 +14215,37 @@ function AppShell({ driverName }: { driverName: string }) {
               {displayedTool.tool === 'legal' && <LegalTab s={s} now={now} onBack={() => openLegalPlanner(false)} />}
               {displayedTool.tool === 'flip' && <FlipTab s={s} now={now} onBack={() => openFlipPlanner(false)} />}
               {displayedTool.tool === 'miles' && <MilesTab s={s} now={now} onBack={() => openMilesPlanner(false)} />}
-              {displayedTool.tool === 'split' && <SplitTab s={s} now={now} ev={ev} />}
-              {displayedTool.tool === 'recap' && <RecapTab s={s} now={now} ev={ev} />}
+              {displayedTool.tool === 'split' && <SplitTab s={s} now={now} ev={planEv} />}
+              {displayedTool.tool === 'recap' && <RecapTab s={s} now={now} ev={planEv} />}
               {displayedTool.tool === 'history' && <HistoryTab s={s} now={now} />}
-              {displayedTool.tool === 'trip' && <TripTab s={s} now={now} ev={ev} />}
-              {displayedTool.tool === 'load' && <LoadTab s={s} now={now} ev={ev} />}
+              {displayedTool.tool === 'trip' && <TripTab s={s} now={now} ev={planEv} />}
+              {displayedTool.tool === 'load' && <LoadTab s={s} now={now} ev={planEv} />}
             </TabBoundary>
           </>
         )}
       </section>
       {renderDisplayedSheet()}
+      {s.disclaimerAcked && s.firstRunSimple && s.walkthroughDone !== true && fresh && !inRoom && !driveUp && sheet === null && (
+        <FirstRunWalkthrough
+          step={walkStep}
+          onStep={(next) => {
+            setWalkStep(next);
+            const targetTab = WALKTHROUGH_STEPS[next - 1]?.tab ?? 'now';
+            if (getState().tab !== targetTab) setState({ tab: targetTab });
+          }}
+          onMountStep1={() => {
+            if (getState().tab !== 'now') setState({ tab: 'now' });
+          }}
+          onDone={() => {
+            setWalkStep(1);
+            setState({ walkthroughDone: true, tab: 'now' });
+          }}
+          onSkip={() => {
+            setWalkStep(1);
+            setState({ walkthroughDone: true, tab: 'now' });
+          }}
+        />
+      )}
       {showSpeakModal && <SpeakAskDialog closing={speakClosing} />}
       {showDiscModal && <DisclaimerDialog closing={discClosing} />}
       {printReport && <LogSummaryReport s={s} req={printReport} />}
