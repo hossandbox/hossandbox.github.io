@@ -413,34 +413,31 @@ input.tstep-pick { margin-top: 6px; width: 100%; min-height: 44px; background: v
 .lenrow { display: flex; justify-content: space-between; background: var(--bg); border-radius: var(--r-12); padding: var(--s-12) var(--s-14); font-size: 16px; }
 button.danger.wide { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-8); margin-top: 0; }
 
-/* Can I take this load? (redesign 4/5): one question per screen, then the answer. */
-.flow-head { display: flex; align-items: center; font-size: 18px; }
-.flow-head button.flow-back { gap: var(--s-8); min-height: 48px; padding: 0 var(--s-8) 0 var(--s-10); font-size: 18px; color: var(--text); }
-.flow-head button.flow-back svg { color: var(--muted); flex-shrink: 0; }
+/* Can I take this load? */
+.flow-head { display: flex; flex-direction: column; gap: var(--s-12); }
 .flow-dots { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--s-6); }
 .flow-dots span { height: 5px; border-radius: var(--r-3); background: var(--panel2); } .flow-dots span.on { background: var(--accent); }
-.flow-q { margin: 18px 0 0; font-size: 30px; line-height: 1.15; }
-.bignum { border: 2px solid var(--line); border-radius: 20px; padding: var(--s-14); text-align: center; font-size: 26px; font-weight: 800; color: var(--muted); background: var(--panel); }
-.bignum b { font-size: 60px; color: var(--text); font-variant-numeric: tabular-nums; }
 .steps4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-8); }
 .steps4 button { min-height: 60px; font-size: 19px; font-weight: 800; }
 .chips { display: flex; flex-wrap: wrap; gap: var(--s-8); }
 .chips button { min-height: 56px; border-radius: 999px; padding: 0 18px; font-size: 17px; font-weight: 800; background: var(--panel); }
 .chips button.on { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--on-accent); }
-button.flow-next { margin-top: 12px; display: inline-flex; align-items: center; justify-content: center; gap: var(--s-8); }
-.verdict { border-radius: var(--r-22); padding: var(--s-18) var(--s-20); color: var(--text); border: 1px solid var(--line); }
-.verdict.yes { background: linear-gradient(180deg, var(--surface-hi), var(--panel)); border: 2px solid var(--good); border-left: 8px solid var(--good); }
-.verdict.no { background: linear-gradient(var(--tint-bad), var(--tint-bad)), linear-gradient(180deg, var(--surface-hi), var(--panel)); border: 1px solid var(--line); border-left: 8px solid var(--bad); }
-.verdict-big svg { vertical-align: -5px; }
-.verdict.yes .verdict-big svg { color: var(--good); }
-.verdict.no .verdict-big svg { color: var(--bad); }
-.verdict-plan { font-size: 15px; font-weight: 600; margin-top: 6px; }
-.verdict-label { font-size: 15px; font-weight: 600; }
-.verdict-big { font-size: 32px; font-weight: 800; line-height: 1.1; margin-top: 4px; }
-.verdict-sub { font-size: 20px; font-weight: 800; margin-top: 8px; }
-.answers { list-style: none; margin: 0; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-16); }
-.answers li { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: var(--s-8); padding: var(--s-4) var(--s-12); min-height: 52px; border-top: 1px solid var(--line); font-size: 15px; }
-.answers li:first-child { border-top: 0; } .answers li span { color: var(--muted); }
+button.flow-next { display: inline-flex; align-items: center; justify-content: center; gap: var(--s-8); }
+.flow-body .trip-field:last-child { padding-bottom: 0; }
+.flow-body .trip-field > :is(p, h3, label) { margin: 0; }
+.load-distance { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s-8); }
+.load-distance > * { margin: 0; }
+.load-verdict { display: flex; flex-direction: column; gap: var(--s-8); }
+.verdict-big .sign { margin: 0; max-width: 100%; white-space: normal; line-height: 1.25; }
+.verdict-sub { font-size: 14px; }
+.verdict-big + .verdict-sub, .load-verdict > .muted + .verdict-sub { font-size: 18px; font-weight: 800; line-height: 1.3; }
+.answers { list-style: none; margin: 0; padding: 0; }
+.answers li { display: grid; grid-template: "label change" auto "value change" auto / minmax(0, 1fr) auto; column-gap: var(--s-8); padding: var(--s-6) 0; border-top: 1px solid var(--line); font-size: 14px; }
+.answers li:first-child { border-top: 0; padding-top: 0; }
+.answers li:last-child { padding-bottom: 0; }
+.answers li > span { grid-area: label; align-self: end; color: var(--muted); font-size: 13px; }
+.answers li > b { grid-area: value; }
+.answers li > button { grid-area: change; }
 
 
 /* ---------------------------------------------------------------- the cab look, 2026-10-12 */
@@ -744,18 +741,15 @@ button.pb-step { min-height: 56px; padding: var(--s-8) var(--s-4); font-size: 16
 button.wide.fix { margin-top: var(--s-8); }
 
 /* ===================== Capstone C3 "Dock & dispatch" (append-only; existing tokens only) ===================== */
-/* M7: the load check's typed departure / appointment, the appointment line, Text dispatch */
+/* Shared time-picker key and the load answer's appointment and dispatch. */
 button.wide.pick-time { margin-top: var(--s-10); }
 button.wide.pick-time.on { border: 2px solid var(--accent); }
-.verdict.appt { margin-top: var(--s-10); }
-.appt-big { font-size: 20px; font-weight: 800; line-height: 1.25; margin-top: var(--s-4); }
-.appt-big svg { vertical-align: -5px; }
-.verdict.appt.yes .appt-big svg { color: var(--good); }
-.verdict.appt.no .appt-big svg { color: var(--bad); }
-.row.dispatch { justify-content: flex-start; }
+.appt-big { font-size: 18px; font-weight: 800; line-height: 1.3; }
+.appt-big svg { vertical-align: -4px; }
+.verdict.appt.good .appt-big svg { color: var(--good); }
+.verdict.appt.bad .appt-big svg { color: var(--bad); }
+.row.dispatch { justify-content: flex-start; margin: 0; }
 .row.dispatch > * { flex: 0 0 auto; min-height: 48px; }
-/* M4 (load side): the fix line's one tap */
-.verdict button.wide.fixit { margin-top: var(--s-12); }
 /* D10-A + M8: Hours coming back, the week strip */
 .hours-back { font-size: 17px; line-height: 1.4; margin: 0 0 var(--s-12); }
 .weekstrip { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: var(--s-4); align-items: end; }
@@ -954,7 +948,7 @@ input[type=range]:focus-visible { outline: 2px solid var(--accent); outline-offs
 /* ---------- READOUT: fields and value windows are recessed ---------- */
 label input, label select, input.num, input.hrs, input.tstep-pick, .ed-day input, .ed-type input { background: var(--screen); border: 1px solid var(--line); border-radius: var(--r-12); box-shadow: var(--t-well-in), var(--t-lip); min-height: var(--ctl); }
 label input:focus-visible, label select:focus-visible, input.num:focus-visible, input.hrs:focus-visible, input.tstep-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.bignum, .tstep-value, .ed-fine output, .lenrow, .ed-ctx, .stat { background: var(--screen); border: 1px solid var(--line); box-shadow: var(--t-well-in), var(--t-lip); }
+.tstep-value, .ed-fine output, .lenrow, .ed-ctx, .stat { background: var(--screen); border: 1px solid var(--line); box-shadow: var(--t-well-in), var(--t-lip); }
 .tstep-value, .ed-fine output { font-family: 'Atkinson Hyperlegible Mono', ui-monospace, monospace; }
 .limit-plate, .ed-clock, .grid { box-shadow: var(--t-well-in), var(--t-lip); }
 .meter-bar { height: 12px; border-radius: 4px; box-shadow: var(--t-well-in), var(--t-lip); }
@@ -2030,7 +2024,7 @@ html[data-theme="winddown"] {
   background-color: var(--bg);
   background-image: linear-gradient(180deg, var(--ground-hi) 0%, var(--ground-lo) 100%);
 }
-body, .app, .card, .hero, .dock, .stat, .modal, .sheet, .pill, .toggle, .warnbox, .alertbox, .plan-icon, .bignum, .limit-plate, .ed-clock, .grid, .filebtn, input, select {
+body, .app, .card, .hero, .dock, .stat, .modal, .sheet, .pill, .toggle, .warnbox, .alertbox, .plan-icon, .limit-plate, .ed-clock, .grid, .filebtn, input, select {
   transition: background-color 280ms ease, color 280ms ease, border-color 280ms ease;
 }
 button {
@@ -2392,7 +2386,7 @@ main.drive.drive-enter {
 /* ---------- UNIVERSAL REDUCED-MOTION OVERRIDE ---------- */
 @media (prefers-reduced-motion: reduce) {
   html,
-  body, .app, .card, .hero, .dock, .stat, .modal, .sheet, .pill, .toggle, .warnbox, .alertbox, .plan-icon, .bignum, .limit-plate, .ed-clock, .grid, .filebtn, input, select,
+  body, .app, .card, .hero, .dock, .stat, .modal, .sheet, .pill, .toggle, .warnbox, .alertbox, .plan-icon, .limit-plate, .ed-clock, .grid, .filebtn, input, select,
   button, button.entry, .tabs button, .tabs button::before,
   .app > header.top, .app > main.pages, .app > nav.tabs,
   .app.in-room > header.top, .app.in-room > main.pages, .app.in-room > nav.tabs,
