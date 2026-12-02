@@ -1,3 +1,4 @@
+import { planTrialStatus, sanitizePlanTrial, type PlanTrial } from './price.ts';
 import { useEffect, useState } from 'preact/hooks';
 import type { Segment, RulesConfig, DutyStatus, TripInput, TripPlan, TripStrategy, FullEvaluation } from '../../engine/src/index.ts';
 import { DEFAULT_CONFIG, normalize, carrierDayStart, nextCarrierDayStart, dayLabel, evaluate, minutesOf, LIMITS, planTrip, planTripAll, pruneHistory, driveAgainAt, TRIP_STRATEGIES } from '../../engine/src/index.ts';
@@ -58,6 +59,8 @@ export interface TripDraft {
 }
 
 export interface State {
+  /** Additive Plan-only trial and single unlock; absent on legacy saves = fresh trial. */
+  planTrial?: PlanTrial;
   segments: Segment[];
   tentative: Segment[];
   current: OpenSegment | null;
@@ -247,8 +250,26 @@ export const DEFAULT_SPLIT: SplitDraft = { b1: 180, b1s: 'OFF', dwell: 30, drive
  * not a gap: a draft written before C3 has no key and must round-trip byte-identical (re-check
  * M8's import pin), so the key appears only once the driver answers the appointment question.
  */
-export interface LoadCheckDraft { miles: number; dwell: number; dwellOff: boolean; leaveIn: number; waitOff: boolean; answered: boolean; appt?: number | null }
+export interface LoadCheckAnswers { miles: number; dwell: number; dwellOff: boolean; leaveIn: number; waitOff: boolean; appt?: number | null }
+export interface LoadCheckDraft extends LoadCheckAnswers {
+  answered: boolean;
+  /** The published answers, retained while the driver edits the next submission. */
+  admittedAnswers?: LoadCheckAnswers;
+}
 export const DEFAULT_LOADCHECK: LoadCheckDraft = { miles: 1200, dwell: 120, dwellOff: false, leaveIn: 0, waitOff: false, answered: false };
+
+export function loadCheckAnswers({ answered, admittedAnswers, ...answers }: LoadCheckDraft): LoadCheckAnswers {
+  return answers;
+}
+
+export function admittedLoadAnswers(draft: LoadCheckDraft): LoadCheckAnswers | null {
+  return draft.answered ? draft.admittedAnswers ?? loadCheckAnswers(draft) : null;
+}
+
+export function sameLoadAnswers(a: LoadCheckAnswers, b: LoadCheckAnswers): boolean {
+  return a.miles === b.miles && a.leaveIn === b.leaveIn && (!a.leaveIn || a.waitOff === b.waitOff)
+    && (a.appt ?? null) === (b.appt ?? null) && a.dwell === b.dwell && a.dwellOff === b.dwellOff;
+}
 
 /** Maximum upcoming loads in My Week (compute & 3 AM readability guardrail). */
 export const WEEK_MAX_LOADS = 5;
@@ -664,6 +685,7 @@ function parseSavedObj(rawObj: unknown): State {
     const cfgRaw = isObj(s.config) ? (s.config as Partial<RulesConfig>) : undefined;
     const merged: State = { ...INITIAL_STATE, ...(s as Partial<State>),
       config: sanitizeConfig(cfgRaw),
+      ...(s.planTrial === undefined ? {} : { planTrial: sanitizePlanTrial(s.planTrial) }),
       // The drafts go through the same sanitizers the import path applies (applyImportedState):
       // this merge used to spread them raw, so a damaged save could hang the Split tab on a
       // 1e9-minute draft or print "Range NaN mi" from a string mph (break-test #6).
@@ -935,7 +957,7 @@ function bootFromStorage(): { state: State; vault: DriverVault } {
           }
 
           const pRaw = rawProfiles[activeId] as Record<string, unknown>;
-          const activeState: State = { ...(isObj(pRaw.data) ? parseSavedObj(pRaw.data) : topState), nowCard: 'dial' };
+          const activeState: State = { ...(isObj(pRaw.data) ? parseSavedObj(pRaw.data) : topState), planTrial: topState.planTrial, nowCard: 'dial' };
           const activeName = typeof pRaw.name === 'string' && sanitizeDriverName(pRaw.name)
             ? sanitizeDriverName(pRaw.name)
             : DEFAULT_DRIVER_NAME;
@@ -1095,16 +1117,97 @@ function notifyDrivers() {
   driverSubs.forEach((f) => f());
 }
 
-function persistNow(st: State) {
+function trialFromSave(raw: string | null): PlanTrial | undefined {
+  try {
+    const value = raw && JSON.parse(raw)?.planTrial;
+    return value ? sanitizePlanTrial(value) : undefined;
+  } catch { return undefined; }
+}
+
+function reconcilePlanTrial(saved: PlanTrial | undefined): boolean {
+  if (!saved) return false;
+  const local = sanitizePlanTrial(state.planTrial);
+  const firstRunAt = Math.min(local.firstRunAt ?? Infinity, saved.firstRunAt ?? Infinity);
+  const merged = {
+    firstRunAt: Number.isFinite(firstRunAt) ? firstRunAt : null,
+    runs: Math.max(local.runs, saved.runs),
+    unlocked: local.unlocked || saved.unlocked,
+  };
+  if (merged.firstRunAt === local.firstRunAt && merged.runs === local.runs && merged.unlocked === local.unlocked) return false;
+  state = { ...state, planTrial: merged };
+  return true;
+}
+
+// All primary writes share the lock so a read/merge/write cannot race another tab's completion.
+// The fallback keeps ordinary saves synchronous where Web Locks are unavailable.
+function withSaveLock<T>(write: () => T): T | Promise<T> {
+  if (typeof StorageEvent === 'undefined' || typeof navigator === 'undefined' || !navigator.locks) return write();
+  let started = false;
+  return navigator.locks.request(KEY, () => {
+    started = true;
+    return write();
+  }).catch((error: unknown) => {
+    if (started) throw error;
+    return write();
+  });
+}
+
+function persistNow() {
   let prev: string | null = null;
   try { prev = localStorage.getItem(KEY); } catch { /* read blocked: still try primary save without rotation */ }
+  const trialChanged = reconcilePlanTrial(trialFromSave(prev));
   try {
-    const next = vault.order.length > 0 ? JSON.stringify({ ...st, __drivers: vault }) : JSON.stringify(st);
+    const next = vault.order.length > 0 ? JSON.stringify({ ...state, __drivers: vault }) : JSON.stringify(state);
     if (prev && prev !== next && usableSave(prev)) {
       try { localStorage.setItem(BACKUP_KEY, prev); } catch { /* quota/blocked: still try primary save */ }
     }
     localStorage.setItem(KEY, next);
   } catch { /* storage blocked or full: keep UI in sync with in-memory state */ }
+  if (trialChanged) subs.forEach((f) => f());
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === KEY && event.storageArea === localStorage
+      && reconcilePlanTrial(trialFromSave(event.newValue))) {
+      subs.forEach((f) => f());
+    }
+  });
+}
+
+/** Recheck admission under the same lock as autosave. Save the wizard's answer with its charge. */
+export function completePlanRun(onAdmitted: () => void, load?: { draft: LoadCheckDraft; answers: LoadCheckAnswers }): boolean | Promise<boolean> {
+  return withSaveLock(() => {
+    // A queued submit cannot replace a draft that was edited, reset, or already submitted.
+    if (load && state.loadCheck !== load.draft) return false;
+    let trialChanged = false;
+    try { trialChanged = reconcilePlanTrial(trialFromSave(localStorage.getItem(KEY))); } catch { /* storage blocked */ }
+    const now = Date.now();
+    const status = planTrialStatus(state.planTrial, now);
+    if (status.locked) {
+      if (trialChanged) subs.forEach((f) => f());
+      return false;
+    }
+    if (load) {
+      const admitted = admittedLoadAnswers(load.draft);
+      if (admitted && sameLoadAnswers(admitted, load.answers)) {
+        if (trialChanged) subs.forEach((f) => f());
+        return true;
+      }
+    }
+    onAdmitted();
+    const patch = load ? { loadCheck: { ...load.answers, answered: true, admittedAnswers: load.answers } } : undefined;
+    const update = status.unlocked ? patch : {
+      ...patch,
+      planTrial: { firstRunAt: status.firstRunAt ?? now, runs: status.runs + 1, unlocked: false },
+    };
+    if (update) {
+      applyState(update);
+      persistNow();
+    }
+    subs.forEach((f) => f());
+    return true;
+  });
 }
 
 /** Keep the active driver profile's stashed undo synced on every live undo write so relaunches preserve pending undo. */
@@ -1113,7 +1216,7 @@ export function syncActiveUndoRaw(raw: string | null) {
   if (!prof) return;
   if (prof.undoRaw === raw) return;
   prof.undoRaw = raw;
-  persistNow(state);
+  void withSaveLock(persistNow);
 }
 
 /** Re-read storage as if the app were cold-launched (resets transient UI session hooks and adopts active profile). */
@@ -1143,7 +1246,7 @@ export function renameActiveDriver(newName: string): DriverActionResult {
   } else {
     prof.name = name;
   }
-  persistNow(state);
+  void withSaveLock(persistNow);
   notifyDrivers();
   return { ok: true, id: prof.id };
 }
@@ -1172,8 +1275,7 @@ function snapshotSimRecord(s: State): string | null {
   }
 }
 
-export function setState(patch: Partial<State> | ((s: State) => Partial<State>)) {
-  const p = typeof patch === 'function' ? patch(state) : patch;
+function applyState(p: Partial<State>) {
   // The simulated clock's quarantine snapshot is taken HERE, at the moment the clock
   // is set — the nowOverride null → value edge (patch 15.1). Patch 15 took it at the
   // first of four specific writes (a tap, End my day, Reopen, Start over), and every
@@ -1200,11 +1302,11 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
       activeProf.simRaw = null;
     }
   }
-  // Autosave, with the save being replaced kept as the last-known-good copy: if the new write is
-  // ever found damaged, loadSaved falls back to it instead of a fresh, empty record. Only a usable
-  // save is kept — rotating a damaged one in would destroy the very copy the fallback needs.
-  // Wrapped so a storage failure (quota, blocked storage) never blocks the in-memory update or subscribers.
-  persistNow(state);
+}
+
+export function setState(patch: Partial<State> | ((s: State) => Partial<State>)) {
+  applyState(typeof patch === 'function' ? patch(state) : patch);
+  void withSaveLock(persistNow);
   subs.forEach((f) => f());
 }
 
@@ -1641,13 +1743,22 @@ export function sanitizeSplit(d: unknown, fallback: SplitDraft): SplitDraft {
 
 export function sanitizeLoadCheck(d: unknown, fallback: LoadCheckDraft): LoadCheckDraft {
   if (!isObj(d)) return fallback;
+  const answers = sanitizeLoadAnswers(d, fallback);
+  const answered = boolAt(d.answered, fallback.answered);
+  return {
+    ...answers,
+    answered,
+    ...(answered && isObj(d.admittedAnswers) ? { admittedAnswers: sanitizeLoadAnswers(d.admittedAnswers, answers) } : {}),
+  };
+}
+
+function sanitizeLoadAnswers(d: Record<string, unknown>, fallback: LoadCheckAnswers): LoadCheckAnswers {
   return {
     miles: numIn(d.miles, 1, 3000, fallback.miles),
     dwell: numIn(d.dwell, 0, 1440, fallback.dwell),
     dwellOff: boolAt(d.dwellOff, fallback.dwellOff),
     leaveIn: numIn(d.leaveIn, 0, 1440, fallback.leaveIn),
     waitOff: boolAt(d.waitOff, fallback.waitOff),
-    answered: boolAt(d.answered, fallback.answered),
     // A draft saved or exported before appointments existed has none: absent stays absent.
     ...('appt' in d ? apptField(sanitizeAppt(d.appt, fallback.appt ?? null)) : {}),
   };

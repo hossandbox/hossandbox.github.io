@@ -452,6 +452,8 @@ await section(async () => {
 await section(async () => {
   const p = await open(D8);
   await go(p, 'Plan'); await tap(p, 'main button.plan-item', /Hours coming back/, 900);
+  // Price trial: publish the full recap before inspecting its visible result copy.
+  await tap(p, '.page-tool [data-price-run="1"]', null, 300);
   const t = await pageText(p);
   const bars = await p.evaluate(() => [...document.querySelectorAll('.page.is-active .wk-label')].map((b) => b.textContent));
   ok('A5 Recap lists no "+0m" days', !/\+0m/.test(t), t.slice(0, 400));
@@ -949,6 +951,7 @@ await section(async () => {
     }, W, H);
     await go(p, 'Plan');
     await tap(p, '.page-plan button.plan-item', /Can I take this load\?/, 600);
+    // The saved answer reopens directly, with no new trial publication.
     const m = await p.evaluate(() => {
       const pg = document.querySelector('.page.is-active');
       const vw = document.documentElement.clientWidth;

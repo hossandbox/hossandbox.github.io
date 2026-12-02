@@ -1,3 +1,5 @@
+import { PlanPriceStatus, PlanAccess, PlanRunButton, PlanResult, usePlanRun } from './price-ui.tsx';
+import { planTrialStatus } from './price.ts';
 import { useEffect, useLayoutEffect, useMemo, useState, useRef, useContext } from 'preact/hooks';
 import { Component, createContext, type ComponentChildren, type JSX } from 'preact';
 import { createBackNav, type BackNav } from './backnav.ts';
@@ -29,6 +31,7 @@ import {
   useActiveDriver, getActiveDriverName, registerSessionHooks, setIntroBypassForTest, setDriverGateBypassForTest, isIntroBypassedForTest, reloadVaultFromStorage, syncActiveUndoRaw,
   getIosInstallNoteDismissed, dismissIosInstallNote,
   parseOdometerInput, calibratedMphFromOdometer, recordOdometerPair,
+  admittedLoadAnswers, completePlanRun, loadCheckAnswers, sameLoadAnswers, type LoadCheckAnswers,
 } from './store.ts';
 import { driverFileSlug, driverInitials } from './drivers.ts';
 import {
@@ -811,7 +814,7 @@ export type SheetKind =
   // A Split Lab block's sheet (capstone C2, P7): steppers, the exact box, the block's fixes.
   | { kind: 'splitblock'; block: 'b1' | 'dwell' | 'drive' | 'b2' }
   // The load check's big clock (capstone C3, M7): the departure, or the receiver appointment.
-  | { kind: 'loadtime'; field: 'leave' | 'appt' }
+  | { kind: 'loadtime'; field: 'leave' | 'appt'; fromAnswer?: boolean }
   // Patch L1 item 3: the trip planner's departure, on the same shared clock picker.
   | { kind: 'triptime' }
   // Clock-picker fix: "When to roll & PTA" appointment date & time on the shared clock picker.
@@ -6177,17 +6180,18 @@ function PlanTab({ s, now, ev, isActive = true }: { s: State; now: number; ev: F
               : 'Tight';
 
   const item = (tab: State['tab'], icon: string, title: string, sub: string) => (
-    <button class="plan-item" data-plan-tool={tab} onClick={() => setState({ tab, planReturn: 'plan' })}>
+    <button class="plan-item" data-plan-tool={tab} data-price-locked={tab !== 'split' && planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => setState({ tab, planReturn: 'plan' })}>
       <span class="plan-icon"><Icon d={icon} size={26} /></span>
       <span class="plan-text"><b>{title}</b><span class="muted small">{sub}</span></span>
       <Icon d={I.next} />
     </button>
   );
   const simplePlan = !!(s.firstRunSimple && historyBasis(s, now) === 'fresh');
-  if (simplePlan) {
+  if (simplePlan && !planTrialStatus(s.planTrial).locked) {
     return (
       <>
         <h1 class="screen-title">Plan</h1>
+        <PlanPriceStatus s={s} compact />
         <p class="muted small tool-sub">Start with the three everyday questions — extra tools are one tap away.</p>
         <div class="plan-rack plan-simple-rack" data-plan-simple="1">
           {item('load', I.truck, 'Can I take this load?', 'Four quick questions, get a yes or no.')}
@@ -6203,21 +6207,24 @@ function PlanTab({ s, now, ev, isActive = true }: { s: State; now: number; ev: F
   return (
     <>
       <h1 class="screen-title">Plan</h1>
+      <PlanPriceStatus s={s} compact />
       <button
         type="button"
         class={`plan-capstone${capstoneTone}`}
         data-myweek-entry="1"
+        data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined}
         onClick={() => openMyWeekPlanner(true)}
       >
         <span class="plan-capstone-top">
           <span class="plan-capstone-kicker">Your Week Ahead</span>
-          <span class={`plan-capstone-pill${capstoneTone}`}>{capstonePill}</span>
+          <span class={`plan-capstone-pill${capstoneTone}`} hidden={!s.planTrial?.unlocked}>{capstonePill}</span>
         </span>
         <span class="plan-capstone-main">
           <span class="plan-capstone-icon"><Icon d={I.myweek} size={26} /></span>
           <span>
             <b class="plan-capstone-title">My Week</b>
-            <span class="plan-capstone-sub">{weekSnap.hubSummary}</span>
+            <span class="plan-capstone-sub" hidden={!s.planTrial?.unlocked}>{weekSnap.hubSummary}</span>
+            {!s.planTrial?.unlocked && <span class="plan-capstone-sub">Set up your loads and home time, then run your week plan.</span>}
           </span>
           <Icon d={I.next} />
         </span>
@@ -6231,12 +6238,12 @@ function PlanTab({ s, now, ev, isActive = true }: { s: State; now: number; ev: F
           <span class="plan-text"><b>Can I Legally Use It?</b><span class="muted small">3 AM HOS exception check — Adverse, PC, Yard Move, 16-hr Big Day, Safe Haven.</span></span>
           <Icon d={I.next} />
         </button>
-        <button class="plan-item" data-plan-tool="rescue" onClick={() => openRescuePlanner(true)}>
+        <button class="plan-item" data-plan-tool="rescue" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openRescuePlanner(true)}>
           <span class="plan-icon"><Icon d={I.rescue} size={26} /></span>
           <span class="plan-text"><b>Split-sleeper rescue</b><span class="muted small">Stuck at the dock? Compare a straight 10 against 7/3 and 8/2 splits before you commit.</span></span>
           <Icon d={I.next} />
         </button>
-        <button class="plan-item" data-plan-tool="motel" onClick={() => openMotelPlanner(true)}>
+        <button class="plan-item" data-plan-tool="motel" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openMotelPlanner(true)}>
           <span class="plan-icon"><Icon d={I.motel} size={26} /></span>
           <span class="plan-text"><b>Do I Make It Back or Motel?</b><span class="muted small">Meet-and-turn or relay wait? Exact walk-away minute to make home terminal legal.</span></span>
           <Icon d={I.next} />
@@ -6246,13 +6253,13 @@ function PlanTab({ s, now, ev, isActive = true }: { s: State; now: number; ev: F
       <h2 class="plan-section-head">This load</h2>
       <div class="plan-rack" data-plan-group="load">
         {item('load', I.truck, 'Can I take this load?', 'Four quick questions, get a yes or no.')}
-        <button class="plan-item" data-plan-tool="rollout" onClick={() => openRolloutPlanner(true)}>
+        <button class="plan-item" data-plan-tool="rollout" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openRolloutPlanner(true)}>
           <span class="plan-icon"><Icon d={I.rollout} size={26} /></span>
           <span class="plan-text"><b>When to roll &amp; PTA</b><span class="muted small">Work backwards from a hard appointment for shutdown, roll-out, break, and dispatch PTA.</span></span>
           <Icon d={I.next} />
         </button>
         {item('trip', I.route, 'Plan a run', 'Where you will need to rest, three ways, and where to park now.')}
-        <button class="plan-item" data-plan-tool="stack" onClick={() => openStackPlanner(true)}>
+        <button class="plan-item" data-plan-tool="stack" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openStackPlanner(true)}>
           <span class="plan-icon"><Icon d={I.stack} size={26} /></span>
           <span class="plan-text"><b>Stack my stops &amp; loads</b><span class="muted small">Chain 2–5 stops or back-to-back pre-plans — see where clocks break and how to rescue.</span></span>
           <Icon d={I.next} />
@@ -6262,7 +6269,7 @@ function PlanTab({ s, now, ev, isActive = true }: { s: State; now: number; ev: F
       <h2 class="plan-section-head">This shift</h2>
       <div class="plan-rack" data-plan-group="shift">
         {item('split', I.bunk, 'Plan a sleeper split', 'Try the two breaks before you take them.')}
-        <button class="plan-item" data-plan-tool="flip" onClick={() => openFlipPlanner(true)}>
+        <button class="plan-item" data-plan-tool="flip" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openFlipPlanner(true)}>
           <span class="plan-icon"><Icon d={I.flip} size={26} /></span>
           <span class="plan-text"><b>Flip My Clock</b><span class="muted small">Shift your roll-out onto a 21:00, 00:01, 03:00, or custom start window — compare legal bridges.</span></span>
           <Icon d={I.next} />
@@ -6273,12 +6280,12 @@ function PlanTab({ s, now, ev, isActive = true }: { s: State; now: number; ev: F
       <div class="plan-rack" data-plan-group="week">
         {/* Capstone C3 (D10-A): one of the two founding workflows leaves the settings drawer. */}
         {item('recap', I.recap, 'Hours coming back', `When your ${ev.cycle.limit / 60}-hour hours return, day by day.`)}
-        <button class="plan-item" data-plan-tool="week" onClick={() => openWeekPlanner(true)}>
+        <button class="plan-item" data-plan-tool="week" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openWeekPlanner(true)}>
           <span class="plan-icon"><Icon d={I.week} size={26} /></span>
           <span class="plan-text"><b>Weekly recap vs. 34</b><span class="muted small">Compare recaps against a 34-hour reset and plan home time.</span></span>
           <Icon d={I.next} />
         </button>
-        <button class="plan-item" data-plan-tool="miles" onClick={() => openMilesPlanner(true)}>
+        <button class="plan-item" data-plan-tool="miles" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openMilesPlanner(true)}>
           <span class="plan-icon"><Icon d={I.miles} size={26} /></span>
           <span class="plan-text"><b>Miles Left in My 70</b><span class="muted small">Convert remaining cycle + recaps through pay-week cutoff into max legal miles.</span></span>
           <Icon d={I.next} />
@@ -6330,10 +6337,19 @@ export function clearSplitDraftUndo() { splitDraftBefore = null; }
  * retires the offer (the N2 rule above). Draft only — never the log, never persisted.
  */
 let loadDraftBefore: LoadCheckDraft | null = null;
-export function replaceLoadDraft(patch: Partial<LoadCheckDraft>) {
-  splitDraftBefore = null;
-  loadDraftBefore = { ...getState().loadCheck };
-  setState({ loadCheck: { ...getState().loadCheck, ...patch } });
+export function replaceLoadDraft(patch: Partial<LoadCheckAnswers>) {
+  const draft = getState().loadCheck;
+  const remember = () => {
+    splitDraftBefore = null;
+    loadDraftBefore = draft;
+  };
+  if (draft.answered) {
+    const answers = loadCheckAnswers({ ...draft, ...patch });
+    void completePlanRun(remember, { draft, answers });
+  } else {
+    remember();
+    setState({ loadCheck: { ...draft, ...patch } });
+  }
 }
 export function undoLoadDraft(): boolean {
   if (!loadDraftBefore) return false;
@@ -6345,9 +6361,11 @@ export function undoLoadDraft(): boolean {
 export function loadDraftUndoPending(): boolean { return loadDraftBefore !== null; }
 export function clearLoadDraftUndo() { loadDraftBefore = null; }
 /** Any ordinary change to the load draft: it retires a pending load-fix undo first (N2). */
-export function editLoadDraft(patch: Partial<LoadCheckDraft>) {
+export function editLoadDraft(patch: Partial<LoadCheckAnswers>) {
   clearLoadDraftUndo();
-  setState({ loadCheck: { ...getState().loadCheck, ...patch } });
+  const draft = getState().loadCheck;
+  const admittedAnswers = admittedLoadAnswers(draft);
+  setState({ loadCheck: { ...draft, ...patch, ...(admittedAnswers ? { admittedAnswers } : {}) } });
 }
 
 /* ============================================================ Split Lab plan (capstone C2, P7 + M4) */
@@ -6981,10 +6999,14 @@ function RecapTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation })
     setState((cur) => ({ segments: applyDayPatch(cur.segments, dayStart, dayEnd, drive, on, startHour, stamp(), cur.current?.createdAt) }));
   };
 
+  const run = usePlanRun([s.segments, s.current, s.tentative, s.config]);
+
   return (
     <>
       <BackToPlan s={s} />
       <h1 class="screen-title">Hours coming back</h1>
+      <PlanRunButton run={run} />
+      <PlanResult run={run}>
       <p class="hours-back"><b>{nextBackSentence(ev, back, now, s.config)}</b></p>
       <Card title="On duty, day by day">
         <WeekStrip ev={ev} now={now} />
@@ -6996,6 +7018,7 @@ function RecapTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation })
           : <p class="muted">Nothing comes back in the next {ev.cycle.windowDays} days — the days in your window have no on-duty time to drop off.</p>}
         {back.length > 0 && <p class="muted small">“Available” is at the start of that day{s.tentative.length ? ', counting today in full — your what-if plan included. That is why it can be less than the hours left at the top.' : ', counting today in full.'}</p>}
       </Card>
+      </PlanResult>
       <Card title="Fix a day">
         <p class="muted small">{ev.cycle.limit / 60}-hour / {ev.cycle.windowDays}-day recap.</p>
         <table class="recap"><thead><tr><th>Day</th><th>On duty</th><th></th></tr></thead><tbody>
@@ -7034,15 +7057,6 @@ function RecapTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation })
 }
 
 /* ============================================================ Weekly recap vs. 34-hour reset & home-time planner */
-
-/** Parse "HH:MM" from a time input into minutes from midnight (0..1439), or null when invalid. */
-function parseWallHM(raw: string): number | null {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(raw.trim());
-  if (!m) return null;
-  const h = Number(m[1]), min = Number(m[2]);
-  if (!Number.isInteger(h) || !Number.isInteger(min) || h < 0 || h > 23 || min < 0 || min > 59) return null;
-  return h * 60 + min;
-}
 
 /**
  * Weekly Recap vs. 34-Hour Reset & Home-Time Planner.
@@ -7123,11 +7137,22 @@ function WeekRecapTab({ s, now, onBack }: { s: State; now: number; onBack: () =>
   const sampleShift = plan.recaps.shifts[0];
   const delta = plan.netDeltaMinutes;
 
+  const run = usePlanRun([defaultShiftMin, shiftStartMin, customShifts, resetDayOffset, resetWallMin, homeTarget, customClocks]);
+  // The recap takes terminal wall times. Anchor the picker on the same fixed local date as the carrier-day editor.
+  const shiftPickerAt = dayStartAnchor(Math.floor(shiftStartMin / 60), shiftStartMin % 60);
+  const resetPickerAt = dayStartAnchor(Math.floor(resetWallMin / 60), resetWallMin % 60);
+  const wallMinutes = (at: number) => {
+    const date = new Date(at * 60000);
+    return date.getHours() * 60 + date.getMinutes();
+  };
+
   return (
     <>
       <button class="back" onClick={onBack}><Icon d={I.back} /> Plan</button>
       <h1 class="screen-title">Weekly recap vs. 34</h1>
+      <PlanRunButton run={run} />
 
+      <PlanResult run={run}>
       {/* 1. Plain-English VERDICT BANNER first */}
       <Card tone={plan.verdict.tone}>
         <div class="wrecap-verdict" data-wrecap-verdict="1">
@@ -7206,6 +7231,7 @@ function WeekRecapTab({ s, now, onBack }: { s: State; now: number; onBack: () =>
         </div>
       )}
 
+      </PlanResult>
       {/* 5. Planner controls */}
       <Card title="Your week plan">
         <div>
@@ -7233,17 +7259,9 @@ function WeekRecapTab({ s, now, onBack }: { s: State; now: number; onBack: () =>
             ))}
           </div>
           <div class="wrecap-fieldrow">
-            <label>Custom shift start ({tzWord})
-              <input
-                type="time"
-                aria-label="Custom shift start time"
-                value={fmtWallHM(shiftStartMin)}
-                onInput={(e) => {
-                  const v = parseWallHM((e.target as HTMLInputElement).value);
-                  if (v !== null) setShiftStartMin(v);
-                }}
-              />
-            </label>
+            <span class="stat-label">Custom shift start ({tzWord})</span>
+            <ClockPick timeOnly at={shiftPickerAt} set={(at) => setShiftStartMin(wallMinutes(at))}
+              now={shiftPickerAt} future={false} say="Custom shift start" name="Custom shift start time" keys={KEYS_DAYSTART} />
           </div>
           {sampleShift && sampleShift.plannedMinutes > 0 && (
             <p class="muted small" style="margin:6px 0 0">
@@ -7271,17 +7289,9 @@ function WeekRecapTab({ s, now, onBack }: { s: State; now: number; onBack: () =>
             ))}
           </div>
           <div class="wrecap-fieldrow">
-            <label>Custom 34h reset start time ({tzWord})
-              <input
-                type="time"
-                aria-label="Custom 34-hour reset start time"
-                value={fmtWallHM(resetWallMin)}
-                onInput={(e) => {
-                  const v = parseWallHM((e.target as HTMLInputElement).value);
-                  if (v !== null) setResetWallMin(v);
-                }}
-              />
-            </label>
+            <span class="stat-label">Custom 34h reset start time ({tzWord})</span>
+            <ClockPick timeOnly at={resetPickerAt} set={(at) => setResetWallMin(wallMinutes(at))}
+              now={resetPickerAt} future={false} say="Custom 34h reset start time" name="Custom 34-hour reset start time" keys={KEYS_DAYSTART} />
           </div>
           <p class="muted small" style="margin:6px 0 0">
             34h reset window: <b>{plan.resetStartLabel}</b> → <b>{plan.resetEndLabel}</b> ({tzWord}).
@@ -7377,6 +7387,7 @@ function WeekRecapTab({ s, now, onBack }: { s: State; now: number; onBack: () =>
         </Help>
       </Card>
 
+      <PlanResult run={run}>
       {/* 6. Day-by-day side-by-side forecast */}
       <Card title="Day-by-day forecast">
         <p class="muted small" style="margin-top:0">
@@ -7481,6 +7492,7 @@ function WeekRecapTab({ s, now, onBack }: { s: State; now: number; onBack: () =>
           })()}
         </ul>
       </Card>
+      </PlanResult>
       <InlineClockOverride s={s} now={now} override={customClocks} onChange={setCustomClocks} toolId="week" />
     </>
   );
@@ -7609,14 +7621,18 @@ function RolloutTab({ s, now, onBack }: { s: State; now: number; onBack: () => v
   const entryZoneName = entryZoneMode === 'local' ? plan.apptZoneName : plan.homeZoneName;
   const entryTz = entryZoneMode === 'local' ? apptTz : s.config.timeZone;
 
+  const run = usePlanRun([apptDate, apptTime, apptTz, entryZoneMode, distanceMode, miles, mph, driveHours, driveMins, bufferMin, dockMin, preTripMin, customClocks], plan.validInput);
+
   return (
     <>
       <button class="back" onClick={onBack}><Icon d={I.back} /> Plan</button>
       <h1 class="screen-title">When to roll &amp; PTA</h1>
+      <PlanRunButton run={run} />
       <p class="muted small" style="margin:-6px 0 10px">
         Execution timetable for a booked load — work backwards from your hard appointment to get shutdown, roll-out, break window, and dispatch PTA.
       </p>
 
+      <PlanResult run={run}>
       {/* 1. VERDICT / FEASIBILITY LINE UP TOP */}
       <Card tone={plan.tone}>
         <div class="rollout-verdict" data-rollout-verdict="1">
@@ -7842,6 +7858,7 @@ function RolloutTab({ s, now, onBack }: { s: State; now: number; onBack: () => v
         </div>
       )}
 
+      </PlanResult>
       {/* 4. INPUTS CARD */}
       <Card title="Appointment & run details">
         {/* Appointment date, time, and explicit timezone toggle */}
@@ -8274,14 +8291,18 @@ function RescueTab({ s, now, onBack }: { s: State; now: number; onBack: () => vo
 
   const hist = cycleBasis(s, now, sim.cycleWindowDays);
 
+  const run = usePlanRun([dockWaitMinutes, distanceMode, miles, mph, driveMinutesDirect, useDeadline ? deadlineMin : null, customClocks], sim.validInput);
+
   return (
     <>
       <button class="back" onClick={onBack}><Icon d={I.back} /> Plan</button>
       <h1 class="screen-title">Split-sleeper rescue</h1>
+      <PlanRunButton run={run} />
       <p class="muted small" style="margin:-6px 0 10px">
         Stuck at the dock or running tight? Compare Straight 10, 8/2 split, 7/3 split, and rolling now before you commit.
       </p>
 
+      <PlanResult run={run}>
       {/* 1. VERDICT FIRST */}
       <Card tone={sim.tone}>
         <div
@@ -8341,6 +8362,7 @@ function RescueTab({ s, now, onBack }: { s: State; now: number; onBack: () => vo
         </div>
       )}
 
+      </PlanResult>
       {/* 4. INPUTS CARD */}
       <Card title="Dock delay &amp; remaining drive">
         {/* A. Dock wait / delay as a DURATION (never a time input) */}
@@ -9065,14 +9087,19 @@ function StackTab({ s, now, onBack }: { s: State; now: number; onBack: () => voi
   const hist = cycleBasis(s, now, sim.cycleWindowDays);
   const finishEval = sim.displayChain.endEval;
 
+  const stopInputs = stops.map(({ label, apptEntryMode, ...inputs }) => inputs);
+  const run = usePlanRun([stopInputs, departureMinute, untilStatus, customClocks], sim.validInput);
+
   return (
     <>
       <button class="back" onClick={onBack}><Icon d={I.back} /> Plan</button>
       <h1 class="screen-title">Stack my stops &amp; loads</h1>
+      <PlanRunButton run={run} />
       <p class="muted small" style="margin:-6px 0 10px">
         Chain 2 to 5 stops or back-to-back pre-plans against your real 11, 14, 30-min, 10-hr, and {sim.cycleLimit / 60}-hr clocks.
       </p>
 
+      <PlanResult run={run}>
       {/* 1. VERDICT FIRST (5-second 03:00 clarity) */}
       <Card tone={sim.tone}>
         <div
@@ -9270,6 +9297,7 @@ function StackTab({ s, now, onBack }: { s: State; now: number; onBack: () => voi
         </div>
       )}
 
+      </PlanResult>
       {/* 5. STOPS & PRE-PLANS EDITOR */}
       <Card title={`Your stops (${stops.length} of ${STACK_MAX_STOPS})`}>
         <div class="stack-editor" data-stack-editor="1">
@@ -9470,14 +9498,18 @@ function MotelTab({ s, now, onBack }: { s: State; now: number; onBack: () => voi
 
   const hist = cycleBasis(s, now, res.cycleWindowDays);
 
+  const run = usePlanRun([distanceMode, miles, mph, driveMinutesDirect, hookMinutes, bigDay, customClocks], res.validInput);
+
   return (
     <>
       <button class="back" onClick={onBack}><Icon d={I.back} /> Plan</button>
       <h1 class="screen-title">Do I Make It Back or Motel?</h1>
+      <PlanRunButton run={run} />
       <p class="muted small" style="margin:-6px 0 10px">
         Exact minute you must stop waiting at the meet point and roll to reach home terminal legally.
       </p>
 
+      <PlanResult run={run}>
       {/* 1. VERDICT FIRST — ONE GIANT CUTOFF TIME */}
       <Card tone={res.tone}>
         <div
@@ -9610,6 +9642,7 @@ function MotelTab({ s, now, onBack }: { s: State; now: number; onBack: () => voi
         </div>
       </Card>
 
+      </PlanResult>
       {/* 2. INPUTS — BIG TAP TARGETS FOR 1:45 AM */}
       <Card title="Your return leg &amp; swap">
         <div class="motel-inputs" data-motel-inputs="1">
@@ -10405,10 +10438,13 @@ function FlipTab({ s, now, onBack }: { s: State; now: number; onBack: () => void
     </Card>
   );
 
+  const run = usePlanRun([customShutdown, targetHour, targetMinute, customClocks]);
+
   return (
     <>
       <button class="back" onClick={onBack}><Icon d={I.back} /> Plan</button>
       <h1 class="screen-title">Flip My Clock</h1>
+      <PlanRunButton run={run} />
       <p class="muted small" style="margin:-6px 0 10px">
         Compare legal HOS rest and split-sleeper bridges from your shutdown to a target roll-out time.
       </p>
@@ -10496,6 +10532,7 @@ function FlipTab({ s, now, onBack }: { s: State; now: number; onBack: () => void
         </div>
       </Card>
 
+      <PlanResult run={run}>
       <div class="flip-cards" data-flip-cards="1">
         {plan.optionA && renderOptionA(plan.optionA)}
         {plan.optionB && renderOptionB(plan.optionB)}
@@ -10508,6 +10545,7 @@ function FlipTab({ s, now, onBack }: { s: State; now: number; onBack: () => void
           </Card>
         )}
       </div>
+      </PlanResult>
       <InlineClockOverride s={s} now={now} override={customClocks} onChange={setCustomClocks} toolId="flip" />
     </>
   );
@@ -10702,16 +10740,20 @@ function MilesTab({ s, now, onBack }: { s: State; now: number; onBack: () => voi
   const signKind: SignKind = res.status === 'short' ? (res.tone === 'bad' ? 'stop' : 'warn') : 'go';
   const signLabel = res.status === 'met' ? 'Already there' : res.status === 'doable' ? 'Doable' : 'Short of goal';
 
+  const run = usePlanRun([milesAlreadyRun, goalMiles, mph, overheadMinutes, cutoffDow, cutoffHour, cutoffMinuteOfHour], !runNote && !goalNote && !mphNote);
+
   return (
     <>
       <button class="back" onClick={onBack}><Icon d={I.back} /> Plan</button>
       <h1 class="screen-title">Miles Left in My 70</h1>
+      <PlanRunButton run={run} />
       <p class="muted small" style="margin:-6px 0 10px">
         Check whether your remaining cycle + recaps can legally reach your weekly mileage goal before pay-week cutoff.
       </p>
 
       <p class="miles-standing" data-miles-standing="1">{res.standingLine}</p>
 
+      <PlanResult run={run}>
       {/* 1. VERDICT & TANK FIRST */}
       <Card tone={res.tone}>
         <div
@@ -10780,6 +10822,7 @@ function MilesTab({ s, now, onBack }: { s: State; now: number; onBack: () => voi
         </div>
       </Card>
 
+      </PlanResult>
       {/* 2. INPUTS (SESSION-ONLY) */}
       <Card title="Your week &amp; pace">
         <div class="miles-inputs" data-miles-inputs="1">
@@ -10939,6 +10982,7 @@ function MilesTab({ s, now, onBack }: { s: State; now: number; onBack: () => voi
         </div>
       </Card>
 
+      <PlanResult run={run}>
       {/* 3. DAY-BY-DAY CARRIER-DAY BREAKDOWN */}
       <Card title="Day-by-day capacity">
         <p class="muted small" style="margin:0 0 8px">
@@ -10980,6 +11024,7 @@ function MilesTab({ s, now, onBack }: { s: State; now: number; onBack: () => voi
           Your log does not cover a full {cycleParamsOf(s.config).windowDays}-day cycle yet, so unlogged past days count as 0h. Use custom clocks below, or update past days in <b>Log</b>.
         </div>
       )}
+      </PlanResult>
       <InlineClockOverride s={s} now={now} override={customClocks} onChange={setCustomClocks} toolId="miles" />
     </>
   );
@@ -11337,10 +11382,15 @@ function MyWeekTab({ s, now, onBack, active = true }: { s: State; now: number; o
     });
   };
 
+  const { strategyView, loads, ...weekInputs } = draft;
+  const loadInputs = loads.map(({ label, ...inputs }) => inputs);
+  const run = usePlanRun([weekInputs, loadInputs, customClocks]);
+
   return (
     <>
       <button class="back" onClick={onBack}><Icon d={I.back} /> Plan</button>
       <h1 class="screen-title">My Week</h1>
+      <PlanRunButton run={run} />
 
       {/* Starting clocks bar (shared floor — automatic, 0 taps) */}
       <div class="mw-clocks-bar" data-myweek-clocks="1">
@@ -11359,6 +11409,7 @@ function MyWeekTab({ s, now, onBack, active = true }: { s: State; now: number; o
         )}
       </div>
 
+      <PlanResult run={run}>
       {/* 1. TOP CARD — ONE 5-SECOND VERDICT BANNER */}
       <Card tone={res.verdict.tone}>
         <div
@@ -11480,6 +11531,7 @@ function MyWeekTab({ s, now, onBack, active = true }: { s: State; now: number; o
           );
         })}
       </div>
+      </PlanResult>
 
       {/* 4. THE CHAINED WEEK STRIP */}
       <div class="mw-strip" data-myweek-strip="1">
@@ -11537,10 +11589,11 @@ function MyWeekTab({ s, now, onBack, active = true }: { s: State; now: number; o
                     {o.load.deadheadMiles > 0 ? ` (+${o.load.deadheadMiles} DH)` : ''}
                   </span>
                 </span>
-                <span class={`mw-load-badge tone-${o.statusTone}`}>{o.statusBadge}</span>
+                <span hidden={!run.visible} class={`mw-load-badge tone-${o.statusTone}`}>{o.statusBadge}</span>
               </button>
 
-              {/* At-a-glance chained timetable */}
+              <PlanResult run={run}>
+      {/* At-a-glance chained timetable */}
               <div class="mw-load-grid">
                 <div class="mw-load-cell">
                   <span>Roll out</span>
@@ -11587,7 +11640,8 @@ function MyWeekTab({ s, now, onBack, active = true }: { s: State; now: number; o
                 <p class="mw-note" style="margin:0"><b>{o.splitCallout}</b></p>
               )}
 
-              {/* Expanded inline editor + 1-tap drill-downs */}
+              </PlanResult>
+      {/* Expanded inline editor + 1-tap drill-downs */}
               {isOpen && (
                 <div class="mw-load-edit" data-myweek-load-edit={o.id}>
                   <div class="mw-field-row">
@@ -11836,7 +11890,8 @@ function MyWeekTab({ s, now, onBack, active = true }: { s: State; now: number; o
           );
         })}
 
-        {/* Open nights filled by usual nightly shift */}
+        <PlanResult run={run}>
+      {/* Open nights filled by usual nightly shift */}
         {shownStrat.openNights.map((n) => (
           <div key={`open-${n.label}-${n.index}`} class="mw-open-night" data-myweek-open-night={n.label}>
             <span>
@@ -11849,6 +11904,7 @@ function MyWeekTab({ s, now, onBack, active = true }: { s: State; now: number; o
             </span>
           </div>
         ))}
+      </PlanResult>
       </div>
 
       {/* 5. HOME TIME & WEEK PREFERENCES (PERSISTED IN store.ts) */}
@@ -12008,6 +12064,7 @@ function MyWeekTab({ s, now, onBack, active = true }: { s: State; now: number; o
         </div>
       </Card>
 
+      <PlanResult run={run}>
       {/* 6. BOTTOM ACTION — COPYABLE DISPATCH SUMMARY (M5: always applied plan, never unapplied preview) */}
       {baseRes.activeLoadCount > 0 && (
         <Card title="Dispatch summary">
@@ -12025,6 +12082,7 @@ function MyWeekTab({ s, now, onBack, active = true }: { s: State; now: number; o
           )}
         </Card>
       )}
+      </PlanResult>
       <InlineClockOverride s={s} now={now} override={customClocks} onChange={setCustomClocks} toolId="myweek" />
     </>
   );
@@ -12143,7 +12201,7 @@ export function dispatchText(o: { latest: number | null; driveEnd: number; appt:
  * is two statuses, which the draft's one wait flag cannot hold — there the line stays, without
  * the button, rather than claim rest the driver did not plan.
  */
-export function loadFixFor(lc: LoadCheckDraft, now: number, fix: { minutes: number } | null): { leaveIn: number; label: string } | null {
+export function loadFixFor(lc: LoadCheckAnswers, now: number, fix: { minutes: number } | null): { leaveIn: number; label: string } | null {
   if (!fix || fix.minutes <= 0) return null;
   if (lc.leaveIn > 0 && !lc.waitOff) return null;
   const leaveIn = lc.leaveIn + fix.minutes;
@@ -12187,7 +12245,9 @@ export function defaultApptTime(s: State, now: number): number {
 }
 
 /** The load check's big clock: the Log editor's when-keys, for a departure or an appointment. */
-function LoadTimeSheet({ s, now, field, closing = false }: { s: State; now: number; field: 'leave' | 'appt'; closing?: boolean }) {
+function LoadTimeSheet({ s, now, field, fromAnswer = false, closing = false }: {
+  s: State; now: number; field: 'leave' | 'appt'; fromAnswer?: boolean; closing?: boolean;
+}) {
   const lc = s.loadCheck;
   const start = field === 'leave'
     ? (lc.leaveIn > 0 ? now + lc.leaveIn : nextHour(now))
@@ -12196,7 +12256,12 @@ function LoadTimeSheet({ s, now, field, closing = false }: { s: State; now: numb
   const problem = loadTimeProblem(field, at, now);
   const apply = () => {
     if (problem) return;
-    editLoadDraft(field === 'leave' ? { leaveIn: at - now } : { appt: at });
+    if (fromAnswer) {
+      const draft = getState().loadCheck;
+      void completePlanRun(clearLoadDraftUndo, { draft, answers: { ...loadCheckAnswers(draft), appt: at } });
+    } else {
+      editLoadDraft(field === 'leave' ? { leaveIn: at - now } : { appt: at });
+    }
     openSheet(null);
   };
   return (
@@ -12231,13 +12296,17 @@ function LoadTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
       setState({ loadCheck: { ...FRESH_LOADCHECK } });
     }
   }, []);
-  const lc = initStock.current && isStockLoadCheck(s.loadCheck) ? FRESH_LOADCHECK : s.loadCheck;
-  // A draft saved before C3 has no `appt` field in memory until the next parse: read it as none.
-  const appt = lc.appt ?? null;
-  const setLoad = (p: Partial<LoadCheckDraft>) => { initStock.current = false; editLoadDraft(p); };
+  const draft = initStock.current && isStockLoadCheck(s.loadCheck) ? FRESH_LOADCHECK : s.loadCheck;
+  const admitted = admittedLoadAnswers(draft);
+  const setLoad = (p: Partial<LoadCheckAnswers>) => { initStock.current = false; editLoadDraft(p); };
   const draftUndo = loadDraftUndoPending();
   // A6 (taste): steps 1 Distance, 2 Leave, 3 Appointment (optional), 4 Receiver dwell, 5 Answer.
-  const [step, setStep] = useState(lc.answered ? 5 : 1);
+  const [draftStep, setStep] = useState(admitted && sameLoadAnswers(admitted, draft) ? 5 : 1);
+  const locked = planTrialStatus(s.planTrial).locked;
+  const step = locked && admitted ? 5 : draftStep;
+  const lc = step === 5 && admitted ? admitted : draft;
+  // A draft saved before C3 has no `appt` field: read it as none.
+  const appt = lc.appt ?? null;
   // Inner wizard step dissolve: fires only on step changes after mount (never on initial room open).
   const prevStepRef = useRef(step);
   const stepEpochRef = useRef(0);
@@ -12328,7 +12397,14 @@ function LoadTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
       <StepCount at={n} of={FLOW_SCREENS} label={n === 3 ? 'Optional' : undefined} optAt={3} barClass="flow-dots" />
     </>
   );
-  const next = (n: number, label: string, blocked = false) => <button class="primary wide flow-next" disabled={blocked} onClick={() => { if (blocked) return; if (n === 4) setLoad({ answered: true }); setStep(n + 1); }}>{label} <Icon d={I.next} /></button>;
+  const next = (n: number, label: string, blocked = false) => <button class="primary wide flow-next" disabled={blocked} onClick={async () => {
+    if (blocked) return;
+    if (n === 4) {
+      const submitted = getState().loadCheck;
+      if (milesProblem || !await completePlanRun(clearLoadDraftUndo, { draft: submitted, answers: loadCheckAnswers(submitted) })) return;
+    }
+    setStep(n + 1);
+  }}>{label} <Icon d={I.next} /></button>;
   const chips = <T,>(opts: [T, string][], value: T, set: (v: T) => void) => (
     <div class="chips">{opts.map(([v, l]) => <button key={String(v)} class={v === value ? 'on' : ''} aria-pressed={v === value} onClick={() => set(v)}>{l}</button>)}</div>
   );
@@ -12408,6 +12484,7 @@ function LoadTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
       <div class="flow-head">
         <button class="back flow-back" aria-label={`Back to ${returnLabel}`} onClick={() => setState({ tab: s.planReturn })}><Icon d={I.back} /><b>Can I take this load?</b></button>
       </div>
+      <PlanResult run={{ visible: !!admitted, showCurrent: !!admitted }}>
       <div key="s5" class={stepSwap ? 'flow-body step-dissolve' : 'flow-body'}>
       <section class={`verdict ${best.feasible ? 'yes' : 'no'}`}>
         <div class="verdict-label">{provisional ? 'Verdict (provisional)' : 'Verdict'}</div>
@@ -12423,15 +12500,17 @@ function LoadTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
         <div class="verdict-sub">{best.arrival > best.driveEnd ? `Could be unloaded by (if they take you on arrival) ${clockFull(best.arrival)}` : `There by ${clockFull(best.driveEnd)}`}</div>
         {best.feasible && advice?.latest != null && <div class="verdict-sub">Leave by {clockFull(advice.latest)} at the latest.</div>}
         {!best.feasible && advice?.fix && <div class="verdict-sub">+{dur(advice.fix.minutes)} off duty before you leave → legal, {advice.fix.plan.arrival > advice.fix.plan.driveEnd ? `unloaded by ${clockFull(advice.fix.plan.arrival)}` : `there by ${clockFull(advice.fix.plan.driveEnd)}`}.</div>}
-        {/* M4 (load side): the fix line's one tap. It edits the load DRAFT only — the departure
-            and the wait — behind the shared draft undo; the verdict above re-computes. */}
-        {!best.feasible && loadFix && <button class="primary wide fixit" onClick={() => replaceLoadDraft({ leaveIn: loadFix.leaveIn, waitOff: true })}>{loadFix.label}</button>}
+        {/* M4 (load side): submit the suggested departure and wait. Draft undo can restore
+            the previous answer without editing the log. */}
+        {!locked && <>
+          {!best.feasible && loadFix && <button class="primary wide fixit" onClick={() => replaceLoadDraft({ leaveIn: loadFix.leaveIn, waitOff: true })}>{loadFix.label}</button>}
+        </>}
         {!best.feasible && advice?.fixSearched && !advice.fix && <div class="verdict-sub">No amount of extra rest before leaving makes this one legal — the load itself has to change.</div>}
       </section>
       {draftUndo && (
         <div class="row undo">
           <span>Load plan changed.</span>
-          <button class="mini" onClick={undoLoadDraft}>Undo</button>
+          <button class="mini" disabled={locked} onClick={undoLoadDraft}>Undo</button>
         </div>
       )}
       {/* Dispatch mode (M7): the appointment against the winning plan's wheels-stop time. Shown
@@ -12443,7 +12522,7 @@ function LoadTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
           <section class={`verdict appt ${a.onTime ? 'yes' : 'no'}`}>
             <div class="verdict-label">Appointment {clockFull(appt)}</div>
             <div class="appt-big"><Icon d={a.onTime ? I.check : I.x} size={26} /> {a.text}</div>
-            <button class="link" onClick={() => openSheet({ kind: 'loadtime', field: 'appt' })}>Pick another time</button>
+            <button class="link" disabled={locked} onClick={() => openSheet({ kind: 'loadtime', field: 'appt', fromAnswer: true })}>Pick another time</button>
           </section>
         );
       })()}
@@ -12456,17 +12535,18 @@ function LoadTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
         <Stat label={`Cycle left after ${best.arrival > best.driveEnd ? 'unloading' : 'arrival'}`} value={dur(best.cycleRemainingAtArrival)} />
       </div>
       <ul class="answers">
-        <li><span>Load distance</span><b>{lc.miles} mi</b><button class="link" onClick={() => setStep(1)}>Change</button></li>
-        <li><span>Leaving</span><b>{leaveWord}{lc.leaveIn ? (lc.waitOff ? ', off duty till then' : ', on duty till then') : ''}</b><button class="link" onClick={() => setStep(2)}>Change</button></li>
-        <li><span>Appointment</span><b>{appt !== null ? clockFull(appt) : 'none'}</b><button class="link" onClick={() => setStep(3)}>Change</button></li>
-        <li><span>At the receiver</span><b>{lc.dwell ? `${dur(lc.dwell)} ${lc.dwellOff ? 'off duty' : 'on duty'}` : 'none'}</b><button class="link" onClick={() => setStep(4)}>Change</button></li>
+        <li><span>Load distance</span><b>{lc.miles} mi</b><button class="link" disabled={locked} onClick={() => setStep(1)}>Change</button></li>
+        <li><span>Leaving</span><b>{leaveWord}{lc.leaveIn ? (lc.waitOff ? ', off duty till then' : ', on duty till then') : ''}</b><button class="link" disabled={locked} onClick={() => setStep(2)}>Change</button></li>
+        <li><span>Appointment</span><b>{appt !== null ? clockFull(appt) : 'none'}</b><button class="link" disabled={locked} onClick={() => setStep(3)}>Change</button></li>
+        <li><span>At the receiver</span><b>{lc.dwell ? `${dur(lc.dwell)} ${lc.dwellOff ? 'off duty' : 'on duty'}` : 'none'}</b><button class="link" disabled={locked} onClick={() => setStep(4)}>Change</button></li>
       </ul>
       <Card title="How it goes"><PlanCompare both={both} from={now} /></Card>
       <p class="trust">Assumes {s.mph} mph average, fuel and traffic included — change it under More.</p>
       <button class="primary wide" onClick={() => setState({ tab: 'now' })}>Done</button>
-      <button class="wide" onClick={() => { clearLoadDraftUndo(); initStock.current = false; setState({ loadCheck: { ...FRESH_LOADCHECK } }); setStep(1); }}>Check another load</button>
-      <InlineClockOverride s={s} now={now} override={customClocks} onChange={setCustomClocks} toolId="load" />
+      <button class="wide" disabled={locked} onClick={() => { clearLoadDraftUndo(); initStock.current = false; setState({ loadCheck: { ...FRESH_LOADCHECK } }); setStep(1); }}>Check another load</button>
+      {!locked && <InlineClockOverride s={s} now={now} override={customClocks} onChange={setCustomClocks} toolId="load" />}
       </div>
+      </PlanResult>
     </>
   );
 }
@@ -12538,10 +12618,14 @@ function TripTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
   const sh = safeHaven(effEv, s.mph);
   const halfMile = Math.max(1, Math.round(d.miles / 2));
 
+  const { view, ...tripInputs } = d;
+  const run = usePlanRun([tripInputs, s.mph, customClocks], !milesProblem && !stopMileProblem && !stopPastDest);
+
   return (
     <>
       <BackToPlan s={s} />
       <h1 class="screen-title">Plan a run</h1>
+      <PlanRunButton run={run} />
       <p class="muted small tool-sub">Clock-to-parking range right now, plus three legal ways to run your trip.</p>
       <Card title="Clock-to-parking (right now)" tone={effEv.driveNow < 60 ? 'bad' : effEv.driveNow < 120 ? 'warn' : 'good'} statusBadge={effEv.driveNow < 60 ? { tone: 'bad', label: '✕ Under 1h' } : effEv.driveNow < 120 ? { tone: 'warn', label: '⚠ Under 2h' } : { tone: 'good', label: '✓ Plenty of time' }}>
         <div class="clocks">
@@ -12680,9 +12764,11 @@ function TripTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
       {meaningfulGaps(ev.gaps).length > 0 && (
         <p class="warnbox small"><b>Provisional.</b> {meaningfulGaps(ev.gaps).map((g) => `${clock(g.start)} → ${clock(g.end)}`).join(', ')} {meaningfulGaps(ev.gaps).length === 1 ? 'is' : 'are'} unlogged and counted as off duty, so a "legal" below may rest on a break you never took. Fill {meaningfulGaps(ev.gaps).length === 1 ? 'it' : 'them'} in on the <b>Log</b> tab.</p>
       )}
+      <PlanResult run={run}>
       <Card title="Itinerary — three ways to rest">
-        <PlanCompare both={both} from={departure} view={d.view} onView={(v) => setTrip({ view: v })} />
+        <PlanCompare both={both} from={departure} view={view} onView={(v) => setTrip({ view: v })} />
       </Card>
+      </PlanResult>
       <InlineClockOverride s={s} now={now} override={customClocks} onChange={setCustomClocks} toolId="trip" />
     </>
   );
@@ -13106,6 +13192,7 @@ function SettingsTab({
   };
   return (
     <div class="settings-grid">
+      <PlanPriceStatus s={s} />
       <DriverSettingsCard driverName={driverName} />
       {/* D18 (audit): the one-release "Hours coming back has moved to Plan ›" row is retired. */}
       <Card title="Rules">
@@ -14107,7 +14194,7 @@ function AppShell({ driverName }: { driverName: string }) {
       case 'exceptions': inner = <ExceptionsSheet key={mk} ev={ev} closing={sheetClosing} />; break;
       case 'lever': inner = <LeverSheet key={mk} s={s} now={now} ev={ev} lever={sh.lever} closing={sheetClosing} />; break;
       case 'splitblock': inner = <SplitBlockSheet key={mk} s={s} now={now} ev={planEv} block={sh.block} closing={sheetClosing} />; break;
-      case 'loadtime': inner = <LoadTimeSheet key={mk} s={s} now={now} field={sh.field} closing={sheetClosing} />; break;
+      case 'loadtime': inner = <LoadTimeSheet key={mk} s={s} now={now} field={sh.field} fromAnswer={sh.fromAnswer} closing={sheetClosing} />; break;
       case 'triptime': inner = <TripTimeSheet key={mk} s={s} now={now} closing={sheetClosing} />; break;
       case 'rollouttime': inner = <RolloutTimeSheet key={mk} k={sh} now={now} closing={sheetClosing} />; break;
       case 'rescuetime': inner = <RescueTimeSheet key={mk} k={sh} now={now} closing={sheetClosing} />; break;
@@ -14202,6 +14289,9 @@ function AppShell({ driverName }: { driverName: string }) {
             {themeNoticeCard}
             <Notices ev={planEv} now={now} s={s} />
             <TabBoundary key={`${displayedTool.tool}-${displayedTool.epoch}`} tab={displayedTool.tool}>
+              <PlanAccess key={`${displayedTool.tool}-${displayedTool.epoch}`} s={s} free={['split', 'legal', 'history'].includes(displayedTool.tool)}
+                savedResult={displayedTool.tool === 'load' ? s.loadCheck.answered : undefined}
+                onBack={() => { openMyWeekPlanner(false); openWeekPlanner(false); openRolloutPlanner(false); openRescuePlanner(false); openStackPlanner(false); openMotelPlanner(false); openLegalPlanner(false); openFlipPlanner(false); openMilesPlanner(false); setState({ tab: 'plan' }); }}>
               {displayedTool.tool === 'myweek' && <MyWeekTab s={s} now={now} active={inPlanTool && myWeekOpen} onBack={() => openMyWeekPlanner(false)} />}
               {displayedTool.tool === 'week' && <WeekRecapTab s={s} now={now} onBack={() => openWeekPlanner(false)} />}
               {displayedTool.tool === 'rollout' && <RolloutTab s={s} now={now} onBack={() => { const ret = rolloutReturnToMyWeek; openRolloutPlanner(false); if (ret) openMyWeekPlanner(true); }} />}
@@ -14216,6 +14306,7 @@ function AppShell({ driverName }: { driverName: string }) {
               {displayedTool.tool === 'history' && <HistoryTab s={s} now={now} />}
               {displayedTool.tool === 'trip' && <TripTab s={s} now={now} ev={planEv} />}
               {displayedTool.tool === 'load' && <LoadTab s={s} now={now} ev={planEv} />}
+              </PlanAccess>
             </TabBoundary>
           </>
         )}
