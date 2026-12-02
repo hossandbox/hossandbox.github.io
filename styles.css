@@ -3925,5 +3925,30 @@ button.walkthrough-skip {
 .price-result[hidden], .plan-capstone [hidden], .mw-load-badge[hidden] { display: none !important; }
 [data-price-locked="1"]::after { content: "Locked · $9.99 once"; font-size: .8rem; font-weight: 700; }
 .plan-item[data-price-locked="1"]::after { grid-column: 2 / -1; }
+
+.plain-rules-entry { gap: var(--s-12); }
+.plain-rules-entry > .plan-text { flex: 1; }
+.plain-rules-entry > svg { flex: none; color: var(--accent); }
+.plain-rules-note { margin: 0 2px; }
+.plain-rules-search {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-12);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+.plain-rules-list { display: grid; gap: var(--s-8); }
+.plain-rules-list > h2 { margin: 4px 2px; }
+.plain-rule { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-12); }
+.plain-rule > summary { min-height: 48px; padding: 12px 14px; font-weight: 700; cursor: pointer; }
+.plain-rule > summary::marker { color: var(--accent); }
+.plain-rule > summary:focus-visible, .plain-rules-search:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+.plain-rule-body { border-top: 1px solid var(--line); padding: 14px; max-width: 72ch; }
+.plain-rule-body h3 { margin: 14px 0 4px; font-size: 1rem; }
+.plain-rule-body h3:first-child { margin-top: 0; }
+.plain-rule-body p { margin: 0 0 6px; line-height: 1.45; }
 /* Price build: compact trial line on the Plan hub (full card lives in Settings, and on the hub once locked). */
 .price-status-line { margin: 0 2px; line-height: 1.38; }
