@@ -3920,3 +3920,10 @@ button.walkthrough-skip {
     grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
   }
 }
+
+/* Price build: draft results are inaccessible until the driver completes a full run. */
+.price-result[hidden], .plan-capstone [hidden], .mw-load-badge[hidden] { display: none !important; }
+[data-price-locked="1"]::after { content: "Locked · $9.99 once"; font-size: .8rem; font-weight: 700; }
+.plan-item[data-price-locked="1"]::after { grid-column: 2 / -1; }
+/* Price build: compact trial line on the Plan hub (full card lives in Settings, and on the hub once locked). */
+.price-status-line { margin: 0 2px; line-height: 1.38; }
