@@ -5,6 +5,10 @@ import { relative } from 'node:path';
 const BUILD = new Date().toISOString().slice(0, 16).replace('T', ' ');
 mkdirSync('dist', { recursive: true });
 cpSync('public', 'dist', { recursive: true });
+// Include the existing manifest icon in the first paint, even before asset requests finish.
+const html = readFileSync('public/index.html', 'utf8');
+const splashIcon = readFileSync('public/icon-maskable-512.png').toString('base64');
+writeFileSync('dist/index.html', html.replace("url('./icon-maskable-512.png')", `url('data:image/png;base64,${splashIcon}')`));
 
 // Lazy chunks carry content hashes in their names; clear the previous build's so
 // dist never accumulates orphans (the entry keeps its stable name, app.js).

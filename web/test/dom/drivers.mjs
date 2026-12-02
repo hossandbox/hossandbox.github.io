@@ -193,19 +193,22 @@ const pin = async (name, fn) => {
 render(h(App, {}), root);
 await sleep(15);
 
-/* ---- DR1 (converted): Fresh launch renders 2.5s LaunchIntro (black -> video), zero PIN/picker UI, and SW/CSS asset contract ---- */
-await pin('DR1. fresh launch: 2.5s LaunchIntro starts black then fades in muted playsinline video, zero driver picker/PIN UI, and valid CSS/SW precache for intro-3s.mp4', async () => {
+/* ---- DR1: Fresh launch renders 2.5s LaunchIntro (splash -> video), zero PIN/picker UI, and SW/CSS asset contract ---- */
+await pin('DR1. fresh launch: navy splash crossfades into the 2.5s muted playsinline video, zero driver picker/PIN UI, and valid CSS/SW precache for intro-3s.mp4', async () => {
   const { existsSync, readFileSync } = await import('node:fs');
   const intro0 = all((n) => n.attributes?.['data-launch-intro'] === '1')[0];
   const phase0 = intro0?.attributes?.['data-intro-phase'];
   const video = all((n) => n.localName === 'video' && n.attributes?.['data-intro-video'] === '1')[0];
   const noPicker = all((n) => n.attributes?.['data-splash-screen'] === '1' || n.attributes?.['data-add-driver'] === '1' || n.attributes?.['data-pin-pad'] === '1').length === 0;
   const hasAppChrome = all((n) => n.localName === 'nav' || n.localName === 'header').length > 0;
-  await sleep(80);
+  video.readyState = 3;
+  fire(video, 'playing');
+  await sleep(20);
   const phase1 = all((n) => n.attributes?.['data-launch-intro'] === '1')[0]?.attributes?.['data-intro-phase'];
   const css = readFileSync('public/styles.css', 'utf8');
   const sw = readFileSync('public/sw.js', 'utf8');
-  const cssOk = /\.launch-intro\s*\{[\s\S]*?background:\s*#000000/.test(css)
+  const html = readFileSync('public/index.html', 'utf8');
+  const cssOk = /\.launch-intro\s*\{[^}]*background:\s*#06112e/.test(html)
     && /\.launch-intro-fallback[\s\S]*?url\('\.\/splash-1080x1920\.webp'\)/.test(css)
     && css.includes("url('./splash-1179x2556.webp')");
   const assetsOk = existsSync('public/intro-3s.mp4') && existsSync('public/splash-1080x1920.webp') && existsSync('public/splash-1179x2556.webp');
@@ -216,7 +219,7 @@ await pin('DR1. fresh launch: 2.5s LaunchIntro starts black then fades in muted 
     && video.attributes?.playsInline !== undefined
     && video.attributes?.autoPlay !== undefined
     && !video.attributes?.controls;
-  return (!!intro0 && phase0 === 'black-in' && phase1 === 'playing' && videoAttrsOk && noPicker && !hasAppChrome && cssOk && assetsOk && swOk)
+  return (!!intro0 && phase0 === 'splash' && phase1 === 'playing' && videoAttrsOk && noPicker && !hasAppChrome && cssOk && assetsOk && swOk)
     || JSON.stringify({ phase0, phase1, videoAttrsOk, noPicker, hasAppChrome, cssOk, assetsOk, swOk });
 });
 
@@ -282,13 +285,15 @@ await pin('DR3. lossless 2-profile migration: opens directly on recorded activeI
 });
 
 /* ---- DR4 (converted): Returning launch with persisted disclosure ack skips disclosure and lands straight on Now ---- */
-await pin('DR4. returning launch (disclaimerAcked=true): intro ends naturally (black -> video -> black -> Now) with zero disclosure popup and zero PIN gate', async () => {
+await pin('DR4. returning launch (disclaimerAcked=true): intro ends naturally (splash -> video -> navy -> Now) with zero disclosure popup and zero PIN gate', async () => {
   await remount();
   const intro0 = all((n) => n.attributes?.['data-launch-intro'] === '1')[0];
   const p0 = intro0?.attributes?.['data-intro-phase'];
-  await sleep(80);
-  const p1 = all((n) => n.attributes?.['data-launch-intro'] === '1')[0]?.attributes?.['data-intro-phase'];
   const vid = all((n) => n.localName === 'video' && n.attributes?.['data-intro-video'] === '1')[0];
+  vid.readyState = 3;
+  fire(vid, 'playing');
+  await sleep(20);
+  const p1 = all((n) => n.attributes?.['data-launch-intro'] === '1')[0]?.attributes?.['data-intro-phase'];
   fire(vid, 'ended');
   await sleep(25);
   const p2 = all((n) => n.attributes?.['data-launch-intro'] === '1')[0]?.attributes?.['data-intro-phase'];
@@ -296,7 +301,7 @@ await pin('DR4. returning launch (disclaimerAcked=true): intro ends naturally (b
   const introGone = all((n) => n.attributes?.['data-launch-intro'] === '1').length === 0;
   const onNow = all((n) => n.localName === 'section' && /\bpage-now\b/.test(n.attributes?.class ?? '') && /\bis-active\b/.test(n.attributes?.class ?? '')).length === 1;
   const noDisc = all((n) => n.attributes?.role === 'dialog' && n.attributes?.['aria-labelledby'] === 'disclaimer-title').length === 0;
-  return (p0 === 'black-in' && p1 === 'playing' && p2 === 'black-out' && introGone && onNow && noDisc)
+  return (p0 === 'splash' && p1 === 'playing' && p2 === 'black-out' && introGone && onNow && noDisc)
     || JSON.stringify({ p0, p1, p2, introGone, onNow, noDisc });
 });
 

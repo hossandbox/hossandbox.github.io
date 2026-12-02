@@ -3016,20 +3016,11 @@ html[data-theme="winddown"] {
    Graceful splash-art fallback on error/blocked autoplay.
    =================================================================================== */
 .launch-intro {
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
-  background: #000000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   user-select: none;
 }
-.launch-intro-video,
 .launch-intro-fallback {
   position: absolute;
   inset: 0;
@@ -3042,6 +3033,7 @@ html[data-theme="winddown"] {
 .launch-intro-video {
   object-fit: contain;
   background: #000000;
+  transition: opacity 220ms ease-out;
 }
 @media (max-aspect-ratio: 3/4) {
   .launch-intro-video {
@@ -3067,6 +3059,9 @@ html[data-theme="winddown"] {
 .launch-intro.is-black-out {
   background-color: #06112e;
   background-image: linear-gradient(180deg, #06112e 0%, #050e26 100%);
+}
+.launch-intro.is-black-out .launch-intro-splash {
+  visibility: hidden;
 }
 .launch-intro.is-black-out .launch-intro-video,
 .launch-intro.is-black-out .launch-intro-fallback {

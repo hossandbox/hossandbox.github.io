@@ -527,9 +527,35 @@ await section(async () => {
   const p = await ctx.newPage();
   p.errors = []; p.on('pageerror', (e) => p.errors.push(String(e)));
   OPEN.add(ctx);
-  await p.goto(ORIGIN + '/', { waitUntil: 'load' });
-  await p.waitForSelector('[data-launch-intro="1"]', { timeout: 5000 });
-  await wait(p, 120);
+  let releaseBundle;
+  const bundleGate = new Promise((resolve) => { releaseBundle = resolve; });
+  await p.route('**/app.js', async (route) => { await bundleGate; await route.continue(); });
+  const mediaRequest = p.waitForRequest('**/intro-3s.mp4', { timeout: 5000 });
+  await p.goto(ORIGIN + '/', { waitUntil: 'commit' });
+  await mediaRequest;
+  await p.waitForSelector('.launch-intro-splash', { timeout: 5000 });
+  const firstPaint = await p.evaluate(() => {
+    const frame = document.querySelector('.launch-intro');
+    const splash = document.querySelector('.launch-intro-splash');
+    const logo = getComputedStyle(splash, '::before');
+    const rect = splash.getBoundingClientRect();
+    window.launchVideoBeforeBundle = document.querySelector('video[data-intro-video="1"]');
+    return {
+      beforeBundle: !frame.hasAttribute('role'),
+      background: getComputedStyle(frame).backgroundColor,
+      center: getComputedStyle(splash).placeItems,
+      coversViewport: rect.left === 0 && rect.top === 0 && rect.width === innerWidth && rect.height === innerHeight,
+      size: [logo.width, logo.height],
+      iconInlined: logo.backgroundImage.startsWith('url("data:image/png;base64,'),
+      videoOpacity: getComputedStyle(window.launchVideoBeforeBundle).opacity,
+    };
+  });
+  ok('Startup2 first paint with app.js held: manifest navy, centered 128px icon, and hidden video already requesting bytes',
+    firstPaint.beforeBundle && firstPaint.background === 'rgb(6, 17, 46)' && firstPaint.center === 'center'
+    && firstPaint.coversViewport && firstPaint.size.every((size) => size === '128px') && firstPaint.iconInlined
+    && firstPaint.videoOpacity === '0', firstPaint);
+  releaseBundle();
+  await p.waitForSelector('[data-launch-intro="1"][role="button"]', { timeout: 5000 });
 
   const intro0 = await p.evaluate(async () => {
     const el = document.querySelector('[data-launch-intro="1"]');
@@ -541,6 +567,7 @@ await section(async () => {
       bg: cs?.backgroundColor ?? '',
       phase: el?.getAttribute('data-intro-phase') ?? '',
       hasVid: !!vid,
+      sameVideo: vid === window.launchVideoBeforeBundle,
       muted: vid?.muted ?? false,
       playsInline: vid?.playsInline ?? false,
       controls: vid?.controls ?? true,
@@ -549,9 +576,10 @@ await section(async () => {
       over: document.documentElement.scrollWidth > document.documentElement.clientWidth,
     };
   });
-  ok('Nopin fresh launch (412×915): LaunchIntro renders over black with muted playsinline intro-3s.mp4, zero picker/PIN UI, and zero overflow',
-    intro0.hasIntro && intro0.bg === 'rgb(0, 0, 0)' && (intro0.phase === 'black-in' || intro0.phase === 'playing')
-    && intro0.hasVid && intro0.muted && intro0.playsInline && !intro0.controls && intro0.mp4Ok && intro0.noPickerOrPin && !intro0.over, intro0);
+  ok('Nopin fresh launch (412×915): LaunchIntro keeps the navy ground and preloaded muted playsinline video, with zero picker/PIN UI and zero overflow',
+    intro0.hasIntro && intro0.bg === 'rgb(6, 17, 46)' && (intro0.phase === 'splash' || intro0.phase === 'playing')
+    && intro0.hasVid && intro0.sameVideo && intro0.muted && intro0.playsInline && !intro0.controls
+    && intro0.mp4Ok && intro0.noPickerOrPin && !intro0.over, intro0);
 
   // Tap intro -> immediately lands on one-time "Before you start" disclosure modal (only gate on first run).
   await p.locator('[data-launch-intro="1"]').click();

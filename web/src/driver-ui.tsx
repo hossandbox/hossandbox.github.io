@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Segment } from '../../engine/src/index.ts';
 import {
   DEFAULT_DRIVER_NAME,
@@ -15,7 +15,6 @@ export const CLOCK14_DISCLAIMER_TEXT =
 /** Launch intro timing constants (introtrim/startup: 2.5s total; fade-to-navy completes at 2.5s). */
 export const INTRO_VIDEO_SRC = './intro-3s.mp4';
 export const INTRO_DURATION_MS = 2500;
-export const INTRO_FADE_IN_DELAY_MS = 60;
 export const INTRO_FADE_IN_MS = 220;
 export const INTRO_FADE_OUT_MS = 220;
 export const INTRO_FADE_OUT_START_MS = INTRO_DURATION_MS - INTRO_FADE_OUT_MS;
@@ -23,7 +22,7 @@ export const INTRO_STALL_FALLBACK_MS = 1200;
 export const INTRO_FALLBACK_HOLD_MS = 900;
 export const INTRO_HARD_TIMEOUT_MS = 3000;
 
-export type IntroPhase = 'black-in' | 'playing' | 'fallback' | 'black-out';
+export type IntroPhase = 'splash' | 'playing' | 'fallback' | 'black-out';
 
 const introPrefersReducedMotion = (): boolean =>
   typeof window !== 'undefined'
@@ -52,33 +51,31 @@ export function DisclosureModal({ onAccept, closing = false }: { onAccept: () =>
 
 /**
  * Full-screen 2.5-second cold-launch teaser intro (introtrim/startup).
- * Sequence: BLACK → quick fade IN → muted playsinline autoplay video → quick fade to deep NAVY completing at 2.5s → Now.
- * Tap anywhere skips immediately. Hard 3.0s safety timeout (+500ms margin) guarantees the user never stalls on black;
+ * The HTML splash holds until playback, then dissolves into the video. The clip fades to navy at 2.5s.
+ * Tap anywhere skips immediately. A 3.0s safety timeout covers loading and playback;
  * video error or blocked autoplay falls back gracefully to static splash art; reduced motion skips video.
  */
 export function LaunchIntro({ onDone }: { onDone: () => void }) {
   const reduced = introPrefersReducedMotion();
-  const [phase, setPhase] = useState<IntroPhase>('black-in');
+  const [phase, setPhase] = useState<IntroPhase>('splash');
   const [failed, setFailed] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const phaseRef = useRef<IntroPhase>('black-in');
+  const phaseRef = useRef<IntroPhase>('splash');
   const doneRef = useRef(false);
   const mountedAtRef = useRef<number>(Date.now());
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
 
   const timersRef = useRef<{
-    fadeIn: ReturnType<typeof setTimeout> | null;
     stall: ReturnType<typeof setTimeout> | null;
     fadeOut: ReturnType<typeof setTimeout> | null;
     done: ReturnType<typeof setTimeout> | null;
     hard: ReturnType<typeof setTimeout> | null;
-  }>({ fadeIn: null, stall: null, fadeOut: null, done: null, hard: null });
+  }>({ stall: null, fadeOut: null, done: null, hard: null });
 
   const clearAllTimers = () => {
     const t = timersRef.current;
-    if (t.fadeIn !== null) { clearTimeout(t.fadeIn); t.fadeIn = null; }
     if (t.stall !== null) { clearTimeout(t.stall); t.stall = null; }
     if (t.fadeOut !== null) { clearTimeout(t.fadeOut); t.fadeOut = null; }
     if (t.done !== null) { clearTimeout(t.done); t.done = null; }
@@ -104,7 +101,6 @@ export function LaunchIntro({ onDone }: { onDone: () => void }) {
   const startBlackOut = () => {
     if (doneRef.current || phaseRef.current === 'black-out') return;
     const t = timersRef.current;
-    if (t.fadeIn !== null) { clearTimeout(t.fadeIn); t.fadeIn = null; }
     if (t.stall !== null) { clearTimeout(t.stall); t.stall = null; }
     if (t.fadeOut !== null) { clearTimeout(t.fadeOut); t.fadeOut = null; }
     setPhaseSync('black-out');
@@ -114,46 +110,29 @@ export function LaunchIntro({ onDone }: { onDone: () => void }) {
     }, INTRO_FADE_OUT_MS);
   };
 
-  const scheduleFadeOut = (elapsed: number): boolean => {
+  const startHardTimeout = () => {
     const t = timersRef.current;
-    if (doneRef.current || phaseRef.current === 'black-out') return true;
-    if (t.fadeOut !== null) return false;
-    const fadeOutWait = Math.max(0, INTRO_FADE_OUT_START_MS - elapsed);
-    if (fadeOutWait === 0) {
-      startBlackOut();
-      return true;
-    }
-    t.fadeOut = setTimeout(() => {
-      t.fadeOut = null;
-      startBlackOut();
-    }, fadeOutWait);
-    return false;
+    if (t.hard !== null) clearTimeout(t.hard);
+    t.hard = setTimeout(finishNow, INTRO_HARD_TIMEOUT_MS);
   };
 
   const enterPlaying = () => {
-    if (doneRef.current || phaseRef.current !== 'black-in') return;
+    const video = videoRef.current;
+    // HAVE_FUTURE_DATA (3) is the first readyState with enough media to play.
+    if (doneRef.current || phaseRef.current !== 'splash' || !video || !(video.readyState >= 3)) return;
     const t = timersRef.current;
     if (t.stall !== null) { clearTimeout(t.stall); t.stall = null; }
-    const elapsed = Date.now() - mountedAtRef.current;
-    if (scheduleFadeOut(elapsed)) return;
-    const wait = Math.max(0, INTRO_FADE_IN_DELAY_MS - elapsed);
-    if (wait === 0) {
-      setPhaseSync('playing');
-      return;
-    }
-    if (t.fadeIn !== null) return;
-    t.fadeIn = setTimeout(() => {
-      t.fadeIn = null;
-      if (!doneRef.current && phaseRef.current === 'black-in') {
-        setPhaseSync('playing');
-      }
-    }, wait);
+
+    // Establish the transparent style even if the media is ready before the browser's first frame.
+    video.getBoundingClientRect();
+    setPhaseSync('playing');
+    startHardTimeout();
+    t.fadeOut = setTimeout(startBlackOut, INTRO_FADE_OUT_START_MS);
   };
 
   const enterFallback = () => {
     if (doneRef.current || phaseRef.current === 'black-out' || phaseRef.current === 'fallback') return;
     const t = timersRef.current;
-    if (t.fadeIn !== null) { clearTimeout(t.fadeIn); t.fadeIn = null; }
     if (t.stall !== null) { clearTimeout(t.stall); t.stall = null; }
     if (t.fadeOut !== null) { clearTimeout(t.fadeOut); t.fadeOut = null; }
     setFailed(true);
@@ -166,43 +145,24 @@ export function LaunchIntro({ onDone }: { onDone: () => void }) {
     }, hold);
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (reduced) {
       finishNow();
       return;
     }
     mountedAtRef.current = Date.now();
-    // Hard safety timeout: NEVER leave the user stuck on black even if video stalls or fails.
-    timersRef.current.hard = setTimeout(() => {
-      timersRef.current.hard = null;
-      finishNow();
-    }, INTRO_HARD_TIMEOUT_MS);
+    startHardTimeout();
 
     const v = videoRef.current;
-    if (v) {
+    if (v && !v.error) {
+      timersRef.current.stall = setTimeout(enterFallback, INTRO_STALL_FALLBACK_MS);
       try {
         v.muted = true;
         v.defaultMuted = true;
         v.playsInline = true;
-      } catch { /* ignore in synthetic DOM */ }
-      if (typeof v.play === 'function') {
-        timersRef.current.stall = setTimeout(() => {
-          timersRef.current.stall = null;
-          if (!doneRef.current && phaseRef.current === 'black-in') {
-            enterFallback();
-          }
-        }, INTRO_STALL_FALLBACK_MS);
-        try {
-          const playRes = v.play();
-          if (playRes && typeof playRes.then === 'function') {
-            playRes.then(() => enterPlaying(), () => enterFallback());
-          }
-        } catch {
-          enterFallback();
-        }
-      } else {
-        // Synthetic DOM environment (no HTMLMediaElement.play): progress cleanly black-in → playing.
-        enterPlaying();
+        v.play?.()?.then(enterPlaying, enterFallback);
+      } catch {
+        enterFallback();
       }
     } else {
       enterFallback();
@@ -210,6 +170,7 @@ export function LaunchIntro({ onDone }: { onDone: () => void }) {
 
     return () => {
       clearAllTimers();
+      doneRef.current = true;
     };
   }, [reduced]);
 
@@ -231,6 +192,7 @@ export function LaunchIntro({ onDone }: { onDone: () => void }) {
         }
       }}
     >
+      <div class="launch-intro-splash" aria-hidden="true" />
       {!failed ? (
         <video
           ref={videoRef}

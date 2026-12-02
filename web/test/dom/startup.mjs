@@ -1,11 +1,12 @@
-// Dedicated startup patch verification pins (ST1–ST3):
+// Dedicated startup patch verification pins (ST1–ST6):
 //   ST1: Launch intro end-fade background equals the app's navy Now background (dynamically read from
 //        built/public styles.css against :root --bg and html --ground-hi/--ground-lo, never hard-coded),
-//        while opening stays pure black (#000000), total duration stays 2.5s, and intro-3s.mp4 stays 444,750 B.
+//        while opening matches the manifest navy and total duration stays 2.5s.
 //   ST2: Dial on launch — saved multi-profile & legacy sessions with nowCard:'timeline' cold-boot on Dial,
 //        fresh install disclosure lands on Dial, parked profiles stay byte-identical, and in-session switch
 //        to Timeline persists across navigation/actions until the next cold reload.
 //   ST3: Hard fences — 4 allowed localStorage keys, intro-3s.mp4 byte-identical, engine/ aggregate SHA-256.
+//   ST4–ST6: Inline first paint, playback-gated crossfade, and natural completion on the Now dial.
 import './domshim.mjs';
 globalThis.__reducedMotion = false;
 globalThis.matchMedia = (q) => ({
@@ -123,7 +124,7 @@ const pin = async (name, fn) => {
 };
 
 /* ---- ST1: Startup fade target matches app's navy Now background (read from built styles.css) ---- */
-await pin('ST1. intro end-fade target matches app navy Now background declaration (no black flash, opening stays black, 2.5s timing intact)', async () => {
+await pin('ST1. intro opens on manifest navy and ends on the app navy Now background with 2.5s timing intact', async () => {
   const pubCssPath = join(process.cwd(), 'public', 'styles.css');
   const distCssPath = join(process.cwd(), 'dist', 'styles.css');
   const cssPath = existsSync(distCssPath) ? distCssPath : pubCssPath;
@@ -134,7 +135,9 @@ await pin('ST1. intro end-fade target matches app navy Now background declaratio
   const rootBlock = extractCssBlock(css, /:root\s*\{([^}]+)\}/);
   const htmlGroundBlock = extractCssBlock(css, /html\s*\{([^}]*--ground-hi[^}]+)\}/);
   const appBlock = extractCssBlock(css, /\.app\s*\{([^}]*background-color:\s*var\(--bg\)[^}]+)\}/);
-  const introOpenBlock = extractCssBlock(css, /\.launch-intro\s*\{([^}]+)\}/);
+  const html = readFileSync('public/index.html', 'utf8');
+  const manifest = JSON.parse(readFileSync('public/manifest.webmanifest', 'utf8'));
+  const introOpenBlock = extractCssBlock(html, /\.launch-intro\s*\{([^}]+)\}/);
   const introFadeOutBlock = extractCssBlock(css, /\.launch-intro\.is-black-out\s*\{([^}]+)\}/);
 
   const nightBg = rootBlock?.match(/--bg:\s*(#[0-9a-f]{6})\s*;/i)?.[1]?.toLowerCase() ?? null;
@@ -153,7 +156,6 @@ await pin('ST1. intro end-fade target matches app navy Now background declaratio
 
   // Verify timing constants remain exact 2.5s (introtrim contract).
   const timingOk = A.INTRO_DURATION_MS === 2500
-    && A.INTRO_FADE_IN_DELAY_MS === 60
     && A.INTRO_FADE_IN_MS === 220
     && A.INTRO_FADE_OUT_MS === 220
     && A.INTRO_FADE_OUT_START_MS === 2280
@@ -174,9 +176,11 @@ await pin('ST1. intro end-fade target matches app navy Now background declaratio
   reloadVaultFromStorage();
   await remount();
   const introEl = all((n) => n.attributes?.['data-launch-intro'] === '1')[0];
-  const openClassOk = !!introEl && has(introEl, 'launch-intro') && has(introEl, 'is-black-in');
+  const openClassOk = !!introEl && has(introEl, 'launch-intro') && has(introEl, 'is-splash');
   const videoEl = all((n) => n.localName === 'video' && n.attributes?.['data-intro-video'] === '1')[0];
-  await sleep(80);
+  videoEl.readyState = 3;
+  fire(videoEl, 'playing');
+  await sleep(20);
   fire(videoEl, 'ended');
   await sleep(25);
   const fadeEl = all((n) => n.attributes?.['data-launch-intro'] === '1')[0];
@@ -190,7 +194,8 @@ await pin('ST1. intro end-fade target matches app navy Now background declaratio
     && !!nightBg && nightBg !== '#000000'
     && !!groundHi && !!groundLo
     && appUsesGroundTokens
-    && openBg === '#000000'
+    && openBg === manifest.background_color
+    && openBg === nightBg
     && fadeBg === nightBg
     && fadeGradHi === groundHi
     && fadeGradLo === groundLo
@@ -374,6 +379,67 @@ await pin('ST3. hard fences: 4 allowed storage keys, intro-3s.mp4 byte-identical
     engineHash,
     expectedEngineHash: EXPECTED_ENGINE_HASH,
   });
+});
+
+await pin('ST4. the production HTML paints the navy splash and embeds its centered manifest icon before loading app.js', async () => {
+  const html = readFileSync('dist/index.html', 'utf8');
+  const manifest = JSON.parse(readFileSync('dist/manifest.webmanifest', 'utf8'));
+  const inline = html.match(/<style id="launch-first-paint">([\s\S]*?)<\/style>/)?.[1] ?? '';
+  const overlay = extractCssBlock(inline, /\.launch-intro\s*\{([^}]+)\}/);
+  const grid = extractCssBlock(inline, /\.launch-intro-splash\s*\{([^}]+)\}/);
+  const icon = extractCssBlock(inline, /\.launch-intro-splash::before\s*\{([^}]+)\}/);
+  const embedded = icon?.match(/data:image\/png;base64,([^']+)/)?.[1];
+  const maskable = manifest.icons.find((entry) => entry.purpose === 'maskable');
+  const bundle = html.indexOf('<script type="module" src="./app.js">');
+  const frame = html.indexOf('<div class="launch-intro-splash"');
+  const video = html.indexOf('<video class="launch-intro-video"');
+
+  if (!(frame >= 0 && frame < video && video < bundle)) return 'splash or video markup must precede the bundle';
+  if (!overlay?.includes(`background: ${manifest.background_color};`) || !/position: fixed;\s*inset: 0;/.test(overlay)) return 'wrong viewport splash ground';
+  if (!grid?.includes('place-items: center;') || !icon?.includes('width: 128px;') || !icon?.includes('height: 128px;')) return 'wrong splash icon alignment or size';
+  if (!embedded || !Buffer.from(embedded, 'base64').equals(readFileSync(join('dist', maskable.src)))) return 'embedded splash icon differs from the manifest icon';
+  return /<video[^>]*src="\.\/intro-3s\.mp4"[^>]*preload="auto"/.test(html) || 'HTML does not immediately preload the shipped video';
+});
+
+await pin('ST5. splash holds through the old fixed delay and crossfades only once video is ready and playing', async () => {
+  await remount();
+  const intro = all((n) => n.attributes?.['data-launch-intro'] === '1')[0];
+  const video = all((n) => n.attributes?.['data-intro-video'] === '1')[0];
+  const phase = () => intro.attributes['data-intro-phase'];
+  video.readyState = 2;
+  await sleep(120);
+  if (phase() !== 'splash') return `unready video advanced on its own: ${phase()}`;
+  fire(video, 'playing');
+  await sleep(20);
+  if (phase() !== 'splash') return `unready video advanced on playing event: ${phase()}`;
+  video.readyState = 3;
+  fire(video, 'canplay');
+  await sleep(20);
+  if (phase() !== 'splash') return `ready video advanced before playback: ${phase()}`;
+  fire(video, 'playing');
+  await sleep(20);
+  if (phase() !== 'playing') return `playable video failed to advance: ${phase()}`;
+  const css = readFileSync('dist/styles.css', 'utf8');
+  return (/\.launch-intro-video\s*\{[^}]*transition:\s*opacity 220ms ease-out/.test(css)
+    && /\.launch-intro\.is-playing \.launch-intro-video[^{}]*\{\s*opacity:\s*1/.test(css)) || 'playing phase must trigger the 220ms opacity transition';
+});
+
+await pin('ST6. natural intro completion opens the Now dial with a saved Timeline preference', async () => {
+  mem.clear();
+  mem.set('hos-sandbox-v1', JSON.stringify({ disclaimerAcked: true, nowCard: 'timeline', nowCardAsked: true }));
+  reloadVaultFromStorage();
+  await remount();
+  const video = all((n) => n.attributes?.['data-intro-video'] === '1')[0];
+  video.readyState = 3;
+  fire(video, 'playing');
+  await sleep(20);
+  fire(video, 'ended');
+  await sleep(265);
+  const now = all((n) => n.localName === 'section' && has(n, 'page-now') && has(n, 'is-active'))[0];
+  return (all((n) => n.attributes?.['data-launch-intro'] === '1').length === 0
+    && now && getState().nowCard === 'dial'
+    && all((n) => has(n, 'dial'), now).length > 0
+    && all((n) => has(n, 'taxis'), now).length === 0) || 'natural completion did not land on the Now dial';
 });
 
 let fails = 0;

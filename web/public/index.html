@@ -56,10 +56,46 @@
 <link rel="preload" as="image" href="./splash-1179x2556.webp" type="image/webp" media="(max-aspect-ratio: 1/2)" />
 <link rel="apple-touch-startup-image" href="./splash-1179x2556.webp" media="screen and (device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
 <link rel="apple-touch-startup-image" href="./splash-1080x1920.webp" media="screen and (device-width: 360px) and (device-height: 640px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
+<style id="launch-first-paint">
+  .launch-intro {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    overflow: hidden;
+    background: #06112e;
+  }
+  .launch-intro-splash {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+  }
+  .launch-intro-splash::before {
+    content: "";
+    width: 128px;
+    height: 128px;
+    border-radius: 50%;
+    /* Match the phone WebAPK icon bounds and the adaptive icon's center crop. */
+    background: url('./icon-maskable-512.png') center / 150% no-repeat;
+  }
+  .launch-intro-video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    pointer-events: none;
+  }
+</style>
 <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-<div id="root"></div>
+<!-- Preact reuses the shell and its already-loading video on the first render. -->
+<div id="root"><div class="launch-intro is-splash" data-launch-intro="1" data-intro-phase="splash">
+  <div class="launch-intro-splash" aria-hidden="true"></div>
+  <video class="launch-intro-video" data-intro-video="1" src="./intro-3s.mp4" muted playsinline preload="auto" disablepictureinpicture disableremoteplayback aria-hidden="true"></video>
+</div></div>
 <script type="module" src="./app.js"></script>
 </body>
 </html>
