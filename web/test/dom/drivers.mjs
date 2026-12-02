@@ -1148,6 +1148,129 @@ await pin('DR19. eldpatch Item 3: bug report mailto carries exact allowlisted di
   return true;
 });
 
+/* ---- ELD camera: drive both native file inputs through the same reader boundary ---- */
+const { readFileSync } = await import('node:fs');
+const eldImage = new File([readFileSync('test/ocr-corpus/clean-dark.png')], 'clean-dark.png', { type: 'image/png' });
+const unreadableEldImage = new File(['unreadable'], 'unreadable.png', { type: 'image/png' });
+const eldWordRow = (label, value, y) => [...label.split(' '), value].map((word, index, row) => {
+  const x = index === row.length - 1 ? 624 : 40 + index * 105;
+  return { text: word, confidence: 96, bbox: { x0: x, y0: y, x1: x + 95, y1: y + 30 } };
+});
+const clockWords = [
+  ...eldWordRow('Drive Time Left', '7:15', 143), ...eldWordRow('Shift Time Left', '9:40', 268),
+  ...eldWordRow('Break Due In', '5:30', 393), ...eldWordRow('Cycle Time Left', '62:00', 518),
+];
+const totalsWords = [...eldWordRow('Driving', '6:00', 10), ...eldWordRow('On Duty Not Driving', '1:30', 50)];
+const retakeTip = 'Hold the phone steady and straight-on, and cut the glare, then try again';
+const quickRead = {
+  words: clockWords,
+  expected: ['7', '15', '9', '40', '5', '30', '62', '0'],
+  photoError: `That photo couldn't be read. ${retakeTip} — or type the clocks.`,
+  pickError: 'That screenshot couldn’t be read. Type the clocks, or try a clearer screenshot of the clocks screen.',
+};
+const clocksFallback = 'type the drive time left your ELD shows below and tap Compare.';
+const totalsFallback = 'type the totals from your ELD Daily Log below and tap Compare.';
+const screenshotMode = { mode: 'screenshot' };
+const dayEnd = Math.floor(Tms / 60000) - 12 * 60;
+const eldImageForms = [
+  { ...quickRead, title: 'Start from my ELD clocks', pickLabel: 'Import from a screenshot', sheet: { kind: 'quickstart' } },
+  { ...quickRead, title: 'Refresh from ELD screenshot', sheet: { kind: 'quickstart', ...screenshotMode } },
+  {
+    title: 'Check against my ELD (clocks)', sheet: { kind: 'drift', ...screenshotMode }, driftMode: 'clocks',
+    words: clockWords, expected: ['7', '15'],
+    photoError: `Couldn't read drive time left from that photo. ${retakeTip} — or ${clocksFallback}`,
+    pickError: `That screenshot couldn't be read — ${clocksFallback}`,
+    pickEmptyError: `Couldn't read drive time left from that screenshot — ${clocksFallback}`,
+  },
+  {
+    title: 'Check against my ELD (totals)', driftMode: 'totals',
+    sheet: { kind: 'drift', ...screenshotMode, day: { start: dayEnd - 1440, end: dayEnd, label: 'Yesterday', back: 1 } },
+    words: totalsWords, expected: ['6', '0', '1', '30'],
+    photoError: `Couldn't read Driving or On-Duty totals from that photo. ${retakeTip} — or ${totalsFallback}`,
+    pickError: `That screenshot couldn't be read — ${totalsFallback}`,
+    pickEmptyError: `Couldn't read Driving or On-Duty totals from that screenshot — ${totalsFallback}`,
+  },
+];
+
+for (const form of eldImageForms) {
+  await pin(`ELDC. ${form.title}: camera and screenshot controls reach the same read, with input-specific failure copy`, async () => {
+    setState({ config: { ...getState().config, cycle: '70/8' } });
+    const reads = { auto: form.words, sparse: form.words };
+    for (const fromCamera of [false, true]) {
+      let finishRead;
+      try {
+        A.openSheet(form.sheet);
+        await sleep(45);
+        const section = all((n) => n.attributes?.['data-eld-ocr-section'] === '1')[0];
+        if (!section || section.parentNode.attributes['data-drift-mode'] !== form.driftMode) return 'wrong ELD import section';
+        const byMarker = (marker) => all((n) => n.attributes?.[marker] === '1', section)[0];
+        const choose = byMarker('data-eld-choose-shot');
+        const take = byMarker('data-eld-take-photo');
+        const camera = byMarker('data-eld-camera-input');
+        const pick = all((n) => n.localName === 'input' && n.attributes?.type === 'file' && n !== camera, section)[0];
+        if (choose?.localName !== 'button' || choose.textContent.trim() !== (form.pickLabel ?? 'Choose ELD screenshot')
+          || take?.localName !== 'button' || take.textContent.trim() !== 'Take a photo') return 'missing or mislabeled image button';
+        if (pick?.attributes.accept !== 'image/*' || pick.attributes.capture != null
+          || camera?.localName !== 'input' || camera.attributes.type !== 'file' || camera.attributes.accept !== 'image/*'
+          || camera.attributes.capture !== 'environment' || camera.style.cssText !== 'display:none') return 'incorrect image input attributes';
+
+        const opened = [];
+        pick.click = () => opened.push(pick);
+        camera.click = () => opened.push(camera);
+        fire(choose, 'click');
+        fire(take, 'click');
+        if (opened.length !== 2 || opened[0] !== pick || opened[1] !== camera) return 'image buttons did not open their own inputs';
+
+        const input = fromCamera ? camera : pick;
+        const submitImage = (file) => {
+          input.files = [file];
+          input.value = file.name;
+          fire(input, 'change');
+        };
+        const fieldValues = () => all((n) => n.localName === 'input' && n.attributes?.type === 'number', section.parentNode)
+          .map((n) => String(n.attributes.value ?? n.value));
+        const filledAsExpected = () => fieldValues().join(',') === form.expected.join(',');
+        const errorText = () => all((n) => /\bwarnbox\b/.test(n.attributes?.class ?? ''), section)[0]?.textContent ?? '';
+
+        let received;
+        A.setEldOcrOverrideForTest((file) => {
+          received = file;
+          return new Promise((resolve) => { finishRead = resolve; });
+        });
+        submitImage(eldImage);
+        await sleep(25);
+        if (received !== eldImage || input.value !== '') return 'file did not arrive intact at the reader with its input cleared';
+        if (choose.getAttribute('disabled') === null || take.getAttribute('disabled') === null) return 'both image buttons must be disabled while reading';
+        finishRead(reads);
+        await sleep(35);
+        if (!filledAsExpected() || errorText()) return `wrong fields after OCR: ${fieldValues()} (${errorText()})`;
+        if (choose.getAttribute('disabled') !== null || take.getAttribute('disabled') !== null) return 'image buttons stayed disabled after reading';
+
+        A.setEldOcrOverrideForTest(async (file) => {
+          if (file !== unreadableEldImage) throw new Error('wrong test fixture');
+          return { auto: [], sparse: [] };
+        });
+        submitImage(unreadableEldImage);
+        await sleep(35);
+        const emptyError = fromCamera ? form.photoError : form.pickEmptyError ?? '';
+        if (errorText() !== emptyError || !filledAsExpected()) return `unexpected empty read: ${errorText()}`;
+
+        A.setEldOcrOverrideForTest(async () => { throw new Error('unreadable'); });
+        submitImage(unreadableEldImage);
+        await sleep(35);
+        const failedError = fromCamera ? form.photoError : form.pickError;
+        if (errorText() !== failedError || !filledAsExpected()) return `unexpected failed read: ${errorText()}`;
+      } finally {
+        finishRead?.(reads);
+        A.setEldOcrOverrideForTest(null);
+        A.openSheet(null);
+        await sleep(45);
+      }
+    }
+    return true;
+  });
+}
+
 let fails = 0;
 for (const [status, name, info] of res) {
   if (status !== 'PASS') fails++;

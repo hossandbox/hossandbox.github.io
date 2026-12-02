@@ -3227,6 +3227,8 @@ export function setEldOcrOverrideForTest(fn: EldOcrRunner | null): void { eldOcr
 
 const SEED_UNDO_LABEL = 'Replaced log from ELD clocks';
 
+const ELD_PHOTO_RETAKE = 'Hold the phone steady and straight-on, and cut the glare, then try again';
+
 function QuickStartSheet({ s, now, mode, closing = false }: { s: State; now: number; mode?: 'screenshot'; closing?: boolean }) {
   const isShotMode = mode === 'screenshot';
   const sheetTitle = isShotMode ? 'Refresh from ELD screenshot' : 'Start from my ELD clocks';
@@ -3332,6 +3334,7 @@ function QuickStartSheet({ s, now, mode, closing = false }: { s: State; now: num
   const [shotErr, setShotErr] = useState<string | null>(null);
   const [eldHelp, setEldHelp] = useState(false);
   const shotRef = useRef<HTMLInputElement | null>(null);
+  const cameraRef = useRef<HTMLInputElement | null>(null);
   // A10 (taste): after a screenshot import or voice read-back lands, scroll the sheet so the read-out list is visible.
   useEffect(() => {
     if (shotNote || shotErr) shotResultRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
@@ -3339,7 +3342,8 @@ function QuickStartSheet({ s, now, mode, closing = false }: { s: State; now: num
   useEffect(() => {
     if (voice?.done) voiceResultRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
   }, [voice?.done]);
-  const importShot = async (file: File) => {
+  const importShot = async (file: File, fromCamera = false) => {
+    const photoError = `That photo couldn't be read. ${ELD_PHOTO_RETAKE} — or type the clocks.`;
     setShotBusy(true);
     setShotErr(null);
     setShotNote(null);
@@ -3370,8 +3374,9 @@ function QuickStartSheet({ s, now, mode, closing = false }: { s: State; now: num
       }
       if (r.rejected > 0) notes.push('Some numbers on the screenshot were too unclear to use.');
       setShotNote(notes);
+      if (fromCamera && !specs.some(({ key }) => r.filled[key])) setShotErr(photoError);
     } catch {
-      setShotErr('That screenshot couldn’t be read. Type the clocks, or try a clearer screenshot of the clocks screen.');
+      setShotErr(fromCamera ? photoError : 'That screenshot couldn’t be read. Type the clocks, or try a clearer screenshot of the clocks screen.');
     } finally {
       setShotBusy(false);
     }
@@ -3499,8 +3504,8 @@ function QuickStartSheet({ s, now, mode, closing = false }: { s: State; now: num
           other sheet. Order: Import from screenshot → Say my clocks → type the four clocks. */}
       <p class="small" tabIndex={-1} data-first={isShotMode ? undefined : true}>
         {isShotMode
-          ? 'Your ELD is the official record — pick a screenshot of your ELD clocks screen to fill the four clocks below so you can check and apply them.'
-          : 'Import a screenshot, say your clocks, or type the four clocks your ELD shows. The app builds a starting record from them — an estimate that firms up as you log your real day.'}
+          ? 'Your ELD is the official record — pick a screenshot or take a photo of your ELD clocks screen to fill the four clocks below so you can check and apply them.'
+          : 'Import a screenshot, take a photo, say your clocks, or type the four clocks your ELD shows. The app builds a starting record from them — an estimate that firms up as you log your real day.'}
       </p>
       {!voice && (
         <div class="qs-section" data-eld-ocr-section="1">
@@ -3512,11 +3517,16 @@ function QuickStartSheet({ s, now, mode, closing = false }: { s: State; now: num
               disabled={shotBusy}
               onClick={() => shotRef.current?.click()}
             >
-              {shotBusy ? 'Reading screenshot…' : isShotMode ? 'Choose ELD screenshot' : 'Import from a screenshot'}
+              {shotBusy ? 'Reading image…' : isShotMode ? 'Choose ELD screenshot' : 'Import from a screenshot'}
+            </button>
+            <button type="button" class="ghost" data-eld-take-photo="1" disabled={shotBusy} onClick={() => cameraRef.current?.click()}>
+              Take a photo
             </button>
           </div>
           <input type="file" accept="image/*" style="display:none" ref={shotRef}
             onChange={(e) => { const el = e.target as HTMLInputElement; const f = el.files?.[0]; el.value = ''; if (f) void importShot(f); }} />
+          <input type="file" accept="image/*" capture="environment" data-eld-camera-input="1" style="display:none" ref={cameraRef}
+            onChange={(e) => { const el = e.target as HTMLInputElement; const f = el.files?.[0]; el.value = ''; if (f) void importShot(f, true); }} />
           <p class="muted small" data-eld-shot-purpose="1">
             <b>Only to read your four clocks</b> — drive time left, 14-hour window left, break due, and {cyc.limit / 60}-hour cycle left. It is read on this phone and thrown away — nothing is uploaded, and it never touches your ELD log.
           </p>
@@ -3602,6 +3612,7 @@ function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: num
   const [shotErr, setShotErr] = useState<string | null>(null);
   const [eldHelp, setEldHelp] = useState(false);
   const shotRef = useRef<HTMLInputElement | null>(null);
+  const cameraRef = useRef<HTMLInputElement | null>(null);
 
   const dayBanner = dayLabel ? (
     <p class="drift-day-banner" data-drift-day-banner="1"><b>Comparing {dayLabel}</b></p>
@@ -3630,7 +3641,10 @@ function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: num
   // B1 (receptionfix2): on a populated log, "Refresh from ELD screenshot" reads the screenshot
   // on-device and prefills the compare boxes — never reseeding or wiping rows.
   // Past days (back > 0) read Daily Log totals (Driving and On Duty); Today/Now reads live clocks.
-  const importDriftShot = async (file: File) => {
+  const importDriftShot = async (file: File, fromCamera = false) => {
+    const photoError = isPastDay
+      ? `Couldn't read Driving or On-Duty totals from that photo. ${ELD_PHOTO_RETAKE} — or type the totals from your ELD Daily Log below and tap Compare.`
+      : `Couldn't read drive time left from that photo. ${ELD_PHOTO_RETAKE} — or type the drive time left your ELD shows below and tap Compare.`;
     setShotBusy(true);
     setShotNote(null);
     setShotErr(null);
@@ -3659,7 +3673,7 @@ function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: num
         } else if (disParts.length > 0) {
           setShotErr(`The screenshot read ${disParts.join('; ')} — type the totals from your ELD Daily Log below and tap Compare.`);
         } else {
-          setShotErr("Couldn't read Driving or On-Duty totals from that screenshot — type the totals from your ELD Daily Log below and tap Compare.");
+          setShotErr(fromCamera ? photoError : "Couldn't read Driving or On-Duty totals from that screenshot — type the totals from your ELD Daily Log below and tap Compare.");
         }
         return;
       }
@@ -3678,10 +3692,10 @@ function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: num
         const [a, b] = r.disagreed.driveLeft;
         setShotErr(`The screenshot read Drive time left two different ways (${dur(a)} and ${dur(b)}) — type the drive time left your ELD shows below and tap Compare.`);
       } else {
-        setShotErr("Couldn't read drive time left from that screenshot — type the drive time left your ELD shows below and tap Compare.");
+        setShotErr(fromCamera ? photoError : "Couldn't read drive time left from that screenshot — type the drive time left your ELD shows below and tap Compare.");
       }
     } catch {
-      setShotErr(isPastDay
+      setShotErr(fromCamera ? photoError : isPastDay
         ? "That screenshot couldn't be read — type the totals from your ELD Daily Log below and tap Compare."
         : "That screenshot couldn't be read — type the drive time left your ELD shows below and tap Compare.");
     } finally {
@@ -3780,7 +3794,7 @@ function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: num
           data-drift-day-label={dayLabel ?? undefined}
         >
           {dayBanner}
-          <p class="small">Your ELD is the official record — we'll compare the day's totals against what you logged here. Open {dayLabel}'s Daily Log on your ELD, then pick a screenshot (or type the totals below). Past-day checks never change your log.</p>
+          <p class="small">Your ELD is the official record — we'll compare the day's totals against what you logged here. Open {dayLabel}'s Daily Log on your ELD, then pick a screenshot{isShotMode ? ' or take a photo' : ''} (or type the totals below). Past-day checks never change your log.</p>
           {isShotMode && (
             <div class="qs-section" data-eld-ocr-section="1">
               <div class="row">
@@ -3792,7 +3806,10 @@ function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: num
                   disabled={shotBusy}
                   onClick={() => shotRef.current?.click()}
                 >
-                  {shotBusy ? 'Reading screenshot…' : 'Choose ELD screenshot'}
+                  {shotBusy ? 'Reading image…' : 'Choose ELD screenshot'}
+                </button>
+                <button type="button" class="ghost" data-eld-take-photo="1" disabled={shotBusy} onClick={() => cameraRef.current?.click()}>
+                  Take a photo
                 </button>
               </div>
               <input
@@ -3802,6 +3819,8 @@ function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: num
                 ref={shotRef}
                 onChange={(e) => { const el = e.target as HTMLInputElement; const f = el.files?.[0]; el.value = ''; if (f) void importDriftShot(f); }}
               />
+              <input type="file" accept="image/*" capture="environment" data-eld-camera-input="1" style="display:none" ref={cameraRef}
+                onChange={(e) => { const el = e.target as HTMLInputElement; const f = el.files?.[0]; el.value = ''; if (f) void importDriftShot(f, true); }} />
               <p class="muted small" data-eld-shot-purpose="1">
                 <b>Only to read that day's Driving and On-Duty totals</b> — it is read on this phone and thrown away, nothing is uploaded, and it never touches your ELD log.
               </p>
@@ -3967,7 +3986,7 @@ function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: num
         data-drift-day-label={dayLabel ?? undefined}
       >
         {dayBanner}
-        <p class="small">Your ELD is the official record — this just lines the app up with it. {dayLabel ? `Pick a screenshot of your live ELD countdown clocks for ${dayLabel} (or type your drive time left below). Your log only changes where you choose.` : isShotMode ? 'Pick a screenshot of your ELD clocks screen (or type your drive time left below) to compare against your log without replacing your entries.' : 'Type the drive time left your ELD shows, and the app compares it with its own.'}</p>
+        <p class="small">Your ELD is the official record — this just lines the app up with it. {dayLabel ? `Pick a screenshot${isShotMode ? ' or take a photo' : ''} of your live ELD countdown clocks for ${dayLabel} (or type your drive time left below). Your log only changes where you choose.` : isShotMode ? 'Pick a screenshot or take a photo of your ELD clocks screen (or type your drive time left below) to compare against your log without replacing your entries.' : 'Type the drive time left your ELD shows, and the app compares it with its own.'}</p>
         {isShotMode && (
           <div class="qs-section" data-eld-ocr-section="1">
             <div class="row">
@@ -3979,7 +3998,10 @@ function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: num
                 disabled={shotBusy}
                 onClick={() => shotRef.current?.click()}
               >
-                {shotBusy ? 'Reading screenshot…' : 'Choose ELD screenshot'}
+                {shotBusy ? 'Reading image…' : 'Choose ELD screenshot'}
+              </button>
+              <button type="button" class="ghost" data-eld-take-photo="1" disabled={shotBusy} onClick={() => cameraRef.current?.click()}>
+                Take a photo
               </button>
             </div>
             <input
@@ -3989,6 +4011,8 @@ function DriftSheet({ s, now, mode, day, closing = false }: { s: State; now: num
               ref={shotRef}
               onChange={(e) => { const el = e.target as HTMLInputElement; const f = el.files?.[0]; el.value = ''; if (f) void importDriftShot(f); }}
             />
+            <input type="file" accept="image/*" capture="environment" data-eld-camera-input="1" style="display:none" ref={cameraRef}
+              onChange={(e) => { const el = e.target as HTMLInputElement; const f = el.files?.[0]; el.value = ''; if (f) void importDriftShot(f, true); }} />
             <p class="muted small" data-eld-shot-purpose="1">
               <b>Only to read your four clocks</b> — drive time left, 14-hour window left, break due, and {cyc.limit / 60}-hour cycle left. It is read on this phone and thrown away — nothing is uploaded, and it never touches your ELD log.
             </p>

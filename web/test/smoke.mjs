@@ -4596,6 +4596,27 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
   setLaunchNotice(true);
   console.log('patch 12 (screenshot import — on-device read, confident label-matched values only, confirm by hand): OK');
 }
+// Each ELD file input must call its sheet's existing read handler directly.
+{
+  const app = await readFile('src/app.tsx', 'utf8');
+  const quickStart = app.indexOf('function QuickStartSheet');
+  const drift = app.indexOf('function DriftSheet');
+  const status = app.indexOf('function StatusSheet');
+  for (const [body, handler, spots] of [
+    [app.slice(quickStart, drift), 'importShot', 1],
+    [app.slice(drift, status), 'importDriftShot', 2],
+  ]) {
+    const inputs = body.match(/<input\s+type="file"[\s\S]*?\/>/g) ?? [];
+    const camera = inputs.filter((input) => input.includes('data-eld-camera-input="1"'));
+    const pick = inputs.filter((input) => !camera.includes(input));
+    if (camera.length !== spots || pick.length !== spots
+      || camera.some((input) => !input.includes(`if (f) void ${handler}(f, true);`))
+      || pick.some((input) => !input.includes(`if (f) void ${handler}(f);`))) {
+      throw new Error(`ELD camera: both inputs at all ${handler} spots must use the same reader`);
+    }
+  }
+  console.log('ELD camera (every screenshot and camera input calls its shared reader): OK');
+}
 // --- patch 13: the day-done wrap, and the Now quick row's last entry goes with it.
 //     (Fix round, Nov 8 2026 — Opus Verify-13: the shared validity rule also breaks on
 //     Driving/On-duty time that begins in the close's own minute or straddles the close
