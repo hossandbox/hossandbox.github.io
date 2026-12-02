@@ -650,10 +650,17 @@ for (const [W, H] of SIZES) {
       const strip = [...document.querySelectorAll('main.pages > section.page')].map((s) => [...s.classList].find((c) => c.startsWith('page-')));
       const sr = document.querySelector('.app > section.page-settings.room.settings-room');
       const pr = document.querySelector('.app > section.page-tool.room.plan-room');
-      const topRight = [...document.querySelectorAll('header.top .top-right > *')].map((el) => (el.classList.contains('clock') ? 'clock' : el.getAttribute('aria-label') === 'Settings' ? 'gear' : el.classList.contains('theme-btn') ? 'theme' : el.tagName));
+      const topRight = [...document.querySelectorAll('header.top .top-right > *')].map((el) => {
+        if (el.classList.contains('clock')) return 'clock';
+        if (el.getAttribute('aria-label') === 'Plain Rules') return 'book';
+        if (el.getAttribute('aria-label') === 'Settings') return 'gear';
+        return el.classList.contains('theme-btn') ? 'theme' : el.tagName;
+      });
       return { ff: window.__firstFrame, bar, strip, hasSettingsRoom: !!sr, hasPlanRoom: !!pr, topRight };
     });
-    ok(`${tag} (e) order: bar is Plan/Now/Log, strip is 3 pages (page-plan/page-now/page-log), Settings & Plan tool rooms sit outside strip, header .top-right is clock/gear/theme`, JSON.stringify(open.bar) === '["Plan","Now","Log"]' && JSON.stringify(open.strip) === '["page-plan","page-now","page-log"]' && open.hasSettingsRoom && open.hasPlanRoom && JSON.stringify(open.topRight) === '["clock","gear","theme"]', JSON.stringify(open));
+    ok(`${tag} (e) order: bar is Plan/Now/Log, strip is 3 pages (page-plan/page-now/page-log), Settings & Plan tool rooms sit outside strip, Now header is clock/book/gear/theme`,
+      JSON.stringify(open.bar) === '["Plan","Now","Log"]' && JSON.stringify(open.strip) === '["page-plan","page-now","page-log"]'
+      && open.hasSettingsRoom && open.hasPlanRoom && JSON.stringify(open.topRight) === '["clock","book","gear","theme"]', JSON.stringify(open));
     ok(`${tag} (e) open on Now at first animation frame (R2): scrollLeft === innerWidth and page-now visible`, open.ff && open.ff.sl === W && open.ff.iw === W && /\bpage-now\b/.test(open.ff.active || '') && Math.abs(open.ff.nowLeft) <= 1, JSON.stringify(open.ff));
 
     // 6. Equal-width tabs & plain Now treatment (active)
@@ -2347,6 +2354,112 @@ for (const [LW, LH] of [[844, 390], [1024, 768]]) {
 
   ok(`${ltag} (o) no page errors`, errors.length === 0, errors.join(' | '));
   await ctx.close();
+}
+
+/* ---------- Dial and Plain Rules on a resting, Plan-locked save ---------- */
+{
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 640 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+  const now = Math.floor(Date.now() / 60000);
+  const shiftStart = now - 15 * 60;
+  const seed = {
+    ...seedRecord('timeline'),
+    segments: [
+      { status: 'OFF', start: shiftStart - 600, end: shiftStart, createdAt: 1 },
+      { status: 'D', start: shiftStart, end: shiftStart + 300, createdAt: 2 },
+      { status: 'ON', start: shiftStart + 300, end: now - 60, createdAt: 3 },
+    ],
+    current: { status: 'OFF', since: now - 60, createdAt: 4 },
+    planTrial: { firstRunAt: Date.now() - 31 * 86400000, runs: 10, unlocked: false },
+  };
+  await ctx.addInitScript((save) => {
+    if (!localStorage.getItem('hos-sandbox-v1')) localStorage.setItem('hos-sandbox-v1', save);
+  }, wrapDriverSeed(seed));
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.setDefaultTimeout(5000);
+  try {
+    await page.goto(ORIGIN + '/');
+    const hero = page.locator('.page-now.is-active .hero');
+    const dial = hero.locator('.dial .dial-track');
+    const restLabel = hero.locator(':scope > .hero-label').filter({ hasText: 'You can drive again at' });
+    await hero.waitFor();
+    const dialSelected = hero.getByRole('button', { name: 'Dial', exact: true });
+    ok('Dial while resting: cold launch shows the dial with an empty gauge even when Timeline was saved',
+      (await dialSelected.getAttribute('aria-pressed')) === 'true' && await dial.isVisible()
+      && (await hero.locator('.dial .hero-value').textContent()) === '0m'
+      && await hero.locator('.dial-fill').count() === 0 && await restLabel.count() === 0);
+    await hero.getByRole('button', { name: 'Timeline', exact: true }).click();
+    ok('Timeline while resting: the rest card still shows its comeback time and timeline',
+      await restLabel.isVisible() && await hero.locator('.taxis').isVisible() && await dial.count() === 0);
+    await dialSelected.click();
+    ok('Dial while resting: toggling back restores the gauge', await dial.isVisible() && await restLabel.count() === 0);
+
+    // Production registers this worker over HTTPS. Localhost permits registering the same
+    // worker on this HTTP test server, so the first reference visit can follow an offline reload.
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.register('./sw.js');
+      await navigator.serviceWorker.ready;
+    });
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+    await ctx.setOffline(true);
+    await page.reload();
+    const tabs = page.locator('nav.tabs');
+    await tabs.getByRole('button', { name: 'Plan', exact: true }).click();
+    const plan = page.locator('.page-plan.is-active');
+    const lock = plan.locator('[data-price-status="locked"]');
+    await lock.waitFor();
+    const planEntry = plan.getByRole('button', { name: /^Plain Rules/ });
+    ok('Plain Rules: listed among Plan tools with the trial exhausted and no lock marker',
+      await lock.isVisible() && await planEntry.isVisible() && (await planEntry.getAttribute('data-price-locked')) === null);
+    await planEntry.click();
+    const rules = page.locator('.plan-room.is-active[data-plan-tool="plainrules"]');
+    await rules.getByRole('heading', { name: 'Plain Rules', exact: true }).waitFor();
+    await rules.getByRole('button', { name: 'Plan', exact: true }).click();
+    await tabs.getByRole('button', { name: 'Now', exact: true }).click();
+    await page.getByRole('button', { name: 'Plain Rules', exact: true }).click();
+    await rules.getByRole('heading', { name: 'Browse by situation' }).waitFor();
+    ok('Plain Rules: opens in one tap from Now after an offline reload with Plan locked',
+      await rules.locator('.plain-rule').count() === 10
+      && await rules.getByText('Plain-language guide, not legal advice. Your ELD and the official FMCSA rules govern.', { exact: true }).isVisible()
+      && await rules.locator('[data-price-status="locked"]').count() === 0);
+
+    const search = rules.getByRole('searchbox', { name: 'Search Plain Rules' });
+    const titles = rules.locator('.plain-rule summary');
+    await search.fill('  BoBtaIL  ');
+    ok('Plain Rules: a keyword absent from the title and body finds Personal conveyance',
+      (await titles.allTextContents()).join() === 'Personal conveyance');
+    await search.fill('head start');
+    const bodyMatch = (await titles.allTextContents()).join() === 'Personal conveyance';
+    await search.fill('the three clocks');
+    ok('Plain Rules: search matches body text and titles',
+      bodyMatch && (await titles.allTextContents()).join() === 'The three clocks: 11, 14, and 70');
+
+    await search.fill('split sleeper');
+    await titles.getByText('Split sleeper: 8/2 and 7/3', { exact: true }).click();
+    const opened = rules.locator('.plain-rule[open]');
+    const headings = await opened.getByRole('heading').allTextContents();
+    ok('Plain Rules: a locked, offline driver can read every section of the split entry in order',
+      headings.join('|') === 'Short answer|How it works|Watch out|The rule|Try it'
+      && await opened.getByText('Checked against the federal rules, Dec 2026.', { exact: true }).isVisible()
+      && await opened.getByText('49 CFR § 395.1(g)(1)(i)(E), (ii)–(iii)', { exact: true }).isVisible()
+      && await opened.getByText(/Seven in the sleeper and two off/).isVisible());
+    await opened.getByRole('button', { name: 'Open Split Lab' }).click();
+    const split = page.locator('.plan-room.is-active[data-plan-tool="split"]');
+    await split.getByRole('heading', { name: 'Plan a sleeper split' }).waitFor();
+    ok('Plain Rules: Try it opens the free Split Lab while offline', await split.locator('[data-price-status="locked"]').count() === 0);
+    await split.getByRole('button', { name: 'Now', exact: true }).click();
+    await page.getByRole('button', { name: 'Plain Rules', exact: true }).click();
+    await rules.waitFor();
+    await page.evaluate(() => history.back());
+    await hero.waitFor();
+    ok('Plain Rules: phone Back returns to the Now screen when opened from its book icon', await dial.isVisible());
+    ok('Dial and Plain Rules: no page errors', errors.length === 0, errors.join(' | '));
+  } catch (error) {
+    ok('Dial and Plain Rules browser flow completes', false, String(error));
+  } finally {
+    await ctx.close();
+  }
 }
 
 await browser.close(); server.close();

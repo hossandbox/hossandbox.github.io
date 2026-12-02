@@ -21,7 +21,7 @@ export interface HistoryLike {
 
 type Layer = 'tab' | 'sub' | 'sheet';
 /** Screens reached from Plan: Back returns to Plan. */
-export const PLAN_SCREENS = ['split', 'trip', 'load', 'week', 'rollout', 'rescue', 'stack', 'motel', 'legal', 'flip', 'miles', 'myweek'];
+export const PLAN_SCREENS = ['split', 'trip', 'load', 'week', 'rollout', 'rescue', 'stack', 'motel', 'legal', 'flip', 'miles', 'myweek', 'plainrules'];
 /**
  * Capstone C3 (audit §3 D10-A): "Hours coming back" (tab id 'recap') now lives under Plan, so the
  * phone's Back from it lands on Plan, not Now. It keeps the ONE history entry every tab has
@@ -41,7 +41,7 @@ export interface BackNav {
 
 export function createBackNav(
   h: HistoryLike,
-  view: () => { tab: string; sheet: boolean },
+  view: () => { tab: string; sheet: boolean; fromNow?: boolean },
   act: { closeSheet: () => void; goTo: (tab: 'now' | 'plan') => void },
 ): BackNav {
   const layers: Layer[] = [];
@@ -67,7 +67,7 @@ export function createBackNav(
     const v = view();
     const w: Layer[] = [];
     if (v.tab !== 'now') w.push('tab');
-    if (PLAN_SCREENS.includes(v.tab)) w.push('sub');
+    if (!v.fromNow && PLAN_SCREENS.includes(v.tab)) w.push('sub');
     if (v.sheet) w.push('sheet');
     return w;
   };
@@ -104,7 +104,7 @@ export function createBackNav(
     layers.pop();
     const v = view();
     if (v.sheet) act.closeSheet();
-    else if (PLAN_SCREENS.includes(v.tab) || BACK_TO_PLAN.includes(v.tab)) act.goTo('plan');
+    else if (!v.fromNow && (PLAN_SCREENS.includes(v.tab) || BACK_TO_PLAN.includes(v.tab))) act.goTo('plan');
     else if (v.tab !== 'now') act.goTo('now');
     sync();
   };

@@ -148,7 +148,7 @@ export interface State {
    * planning screens; 'settings' is labelled "More". Navigation, not data: every
    * launch opens on 'now' (see parseSaved).
    */
-  tab: 'now' | 'log' | 'plan' | 'split' | 'recap' | 'trip' | 'load' | 'settings' | 'history';
+  tab: 'now' | 'log' | 'plan' | 'split' | 'recap' | 'trip' | 'load' | 'settings' | 'history' | 'plainrules';
   /**
    * Where a planning screen's back button returns to: the screen the driver entered it from
    * (patch 7.1). 'load' is entered from Now (patch 7), from the Plan hub, and from Recap;

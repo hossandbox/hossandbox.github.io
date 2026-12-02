@@ -1397,15 +1397,16 @@ await pin('G1. nav-gear: bottom bar renders exactly 3 equal buttons (Plan, Now, 
   return ok || JSON.stringify({ labels, classes, BAR_ORDER, tabsRule });
 });
 
-await pin('G2. nav-gear: TopBar .top-right DOM order is clock → gear → theme; gear has aria-label/title "Settings", theme-btn family class, and cog SVG', async () => {
+await pin('G2. Now header order is clock → book → gear → theme; the book is labeled Plain Rules and the Settings gear carries the cog SVG', async () => {
   await seed({ tab: 'now', ...segs });
   const hdr = all((n) => n.localName === 'header' && has(n, 'top'))[0];
   const topRight = hdr && all((n) => has(n, 'top-right'), hdr)[0];
   if (!topRight) return 'missing .top-right in header.top';
   const kids = topRight.childNodes.filter((n) => n.localName);
-  if (kids.length !== 3) return `expected 3 children in .top-right, got ${kids.length}: ${kids.map((k) => `${k.localName}.${cls(k)}`).join(', ')}`;
-  const [clk, gear, theme] = kids;
+  if (kids.length !== 4) return `expected 4 children in .top-right, got ${kids.length}: ${kids.map((k) => `${k.localName}.${cls(k)}`).join(', ')}`;
+  const [clk, book, gear, theme] = kids;
   const clkOk = clk.localName === 'span' && has(clk, 'muted') && has(clk, 'clock');
+  const bookOk = book.localName === 'button' && book.attributes?.['aria-label'] === 'Plain Rules' && book.attributes?.title === 'Plain Rules';
   const gearOk = gear.localName === 'button'
     && has(gear, 'theme-btn')
     && gear.attributes?.['aria-label'] === 'Settings'
@@ -1413,8 +1414,8 @@ await pin('G2. nav-gear: TopBar .top-right DOM order is clock → gear → theme
   const gearPath = all((n) => n.localName === 'path', gear)[0]?.attributes?.d ?? '';
   const isCog = gearPath.length > 60 && gearPath !== 'M5 12h.01M12 12h.01M19 12h.01';
   const themeOk = theme.localName === 'button' && has(theme, 'theme-btn') && /Switch to (day|night|wind-down) theme/.test(theme.attributes?.['aria-label'] || '');
-  return (clkOk && gearOk && isCog && themeOk)
-    || JSON.stringify({ clkOk, gearOk, isCog, gearPathLen: gearPath.length, themeOk, kids: kids.map((k) => `${k.localName}.${cls(k)}`) });
+  return (clkOk && bookOk && gearOk && isCog && themeOk)
+    || JSON.stringify({ clkOk, bookOk, gearOk, isCog, gearPathLen: gearPath.length, themeOk, kids: kids.map((k) => `${k.localName}.${cls(k)}`) });
 });
 
 // Re-aimed (2026-11-21 transitions, Lorico): gear dissolves into Settings room with zero strip scrolling

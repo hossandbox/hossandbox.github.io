@@ -40,6 +40,7 @@ import {
   INTRO_VIDEO_SRC, INTRO_DURATION_MS, INTRO_FADE_IN_DELAY_MS, INTRO_FADE_IN_MS, INTRO_FADE_OUT_MS, INTRO_FADE_OUT_START_MS, INTRO_HARD_TIMEOUT_MS,
 } from './driver-ui.tsx';
 import { EldGuideFlow } from './eldguides-ui.tsx';
+import { PlainRules } from './plain-rules-ui.tsx';
 export {
   setIntroBypassForTest, setDriverGateBypassForTest, reloadVaultFromStorage,
   getIosInstallNoteDismissed, dismissIosInstallNote,
@@ -706,6 +707,7 @@ const I = {
   now: 'M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z',
   log: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01',
   plan: 'M9 4 3 6v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14',
+  book: 'M12 6c-3-2-6-2-9-1v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1zM12 6v14',
   recap: 'M4 5h16v15H4zM4 10h16M9 3v4M15 3v4',
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z',
@@ -1648,85 +1650,86 @@ function useDriveAgain(s: State, now: number, ev: FullEvaluation | null): DriveA
  * again, and tapping On duty after 6 hours off reset the only rest number on screen without saying the
  * rest had ended — or that on-duty work was allowed all along.
  */
-function RestHero({ s, now, ev, again, tail, dissolve }: { s: State; now: number; ev: FullEvaluation; again: DriveAgain; tail?: ComponentChildren; dissolve?: boolean }) {
-  const status = s.current?.status ?? 'OFF';
+function RestAdvice({ status, now, ev, again, compact = false }: { status: DutyStatus; now: number; ev: FullEvaluation; again: DriveAgain; compact?: boolean }) {
   const resting = status === 'OFF' || status === 'SB';
   const { off, sb, before } = again;
   const cycleWord = `${ev.cycle.limit / 60}-hour`;
-  const lead = status === 'D' ? <p class="hero-lead">No driving time left — stop driving.</p> : null;
-  const why = <button class="link" onClick={() => openSheet({ kind: 'why' })}><Icon d={I.info} size={18} /> Why?</button>;
-  const share = useShareButton(shareText(ev, again.off));
-  const heroCls = (tone?: string) => ['hero', tone, dissolve ? 'now-card-dissolve' : ''].filter(Boolean).join(' ');
   if (off === null) {
     return (
-      <section class={heroCls('bad')}>
-        <Sign kind="stop">Out of hours</Sign>
-        {lead}
-        <div class="hero-label">Out of driving time</div>
+      <>
+        {!compact && <div class="hero-label">Out of driving time</div>}
         <p class="hero-text"><b>Driving does not come back within 36 hours of rest.</b> See <b>Hours coming back</b> under <b>Plan</b> for when your {cycleWord} hours return.</p>
-        <div class="hero-foot"><span class="hero-actions">{share}{why}</span></div>
-        {tail}
-        <CardSwitchSlot />
-      </section>
+      </>
     );
   }
-  const time = (label: string) => (
+  const date = clockFull(off).split(', ')[0];
+  const countdown = `${dur(off - now)} from now`;
+  const condition = resting && ev.binding !== 'BREAK_30' ? `, if you stay ${status === 'SB' ? 'in the sleeper' : 'off duty'}.` : '';
+  const time = (label: string) => compact ? (
+    <p class="hero-text">{label} <b>{clock(off)}</b> <span class="muted">({date}, {countdown}){condition}</span></p>
+  ) : (
     <>
       <div class="hero-label">{label}</div>
       <div class="hero-value">{clock(off)}</div>
       {/* The big time stays time-only (a full date will not fit at this size); the date stacks
           quietly under it (patch 16, P6) — under, not over, so the sentence the label and the
           time make together ("…can drive again at Sat 09:00") still reads as one statement. */}
-      <div class="hero-stop-date">{clockFull(off).split(', ')[0]}</div>
-      <div class="hero-stop">{dur(off - now)} from now{resting && ev.binding !== 'BREAK_30' ? `, if you stay ${status === 'SB' ? 'in the sleeper' : 'off duty'}.` : ''}</div>
+      <div class="hero-stop-date">{date}</div>
+      <div class="hero-stop">{countdown}{condition}</div>
     </>
   );
   if (ev.binding === 'BREAK_30') {
     return (
-      <section class={heroCls('warn')}>
-        {status === 'D' ? <Sign kind="stop">Out of hours</Sign> : resting ? <Sign kind="rest">On break</Sign> : <Sign kind="warn">Break due</Sign>}
-        {lead}
+      <>
         {time('30-min break needed — you can drive again at')}
         <p class="hero-text">Any 30 minutes in a row without driving counts — off duty, sleeper, or on-duty work like fueling.</p>
-        <div class="hero-foot"><span class="hero-actions">{share}{why}</span></div>
-        {tail}
-        <CardSwitchSlot />
-      </section>
+      </>
     );
   }
   if (ev.binding === 'CYCLE') {
     return (
-      <section class={heroCls('warn')}>
-        {resting ? <Sign kind="rest">Resting</Sign> : <Sign kind="stop">Out of hours</Sign>}
-        {lead}
+      <>
         {time(`Out of ${cycleWord} hours — ${resting ? 'if you stay off duty, you' : 'go off duty now and you'} can drive again at`)}
         <p class="hero-text">On-duty work is allowed, but it counts toward your {cycleWord} hours and can push this later.</p>
-        <div class="hero-foot"><span class="hero-actions">{share}{why}</span></div>
-        {tail}
-        <CardSwitchSlot />
-      </section>
+      </>
     );
   }
   if (resting) {
     return (
-      <section class={heroCls()}>
-        <Sign kind="rest">Resting</Sign>
+      <>
         {time('You can drive again at')}
         <p class="hero-text">Going on duty before then is allowed (only driving is not), but it ends this rest: you will need 10 consecutive hours off, or a sleeper-berth split, before you drive.</p>
-        <div class="hero-foot"><span class="hero-actions">{share}{why}</span></div>
-        {tail}
-        <CardSwitchSlot />
-      </section>
+      </>
     );
   }
   return (
-    <section class={heroCls('warn')}>
-      <Sign kind="stop">Out of hours</Sign>
-      {lead ?? <div class="hero-label">Out of driving hours</div>}
+    <>
+      {!compact && status !== 'D' && <div class="hero-label">Out of driving hours</div>}
       <p class="hero-text"><b>On-duty work is allowed; driving is not.</b></p>
       {time('Go off duty now and you can drive again at')}
       {sb !== null && sb < off && <p class="hero-text">In the sleeper berth instead: <b>{clock(sb)}</b> ({dur(sb - now)} from now) — that completes a split.</p>}
       {before >= 30 && before < 600 && <p class="hero-text">Your {dur(before)} off before this does not count toward the 10 hours — they have to be consecutive{before >= 120 ? ', though it can still be the short half of a sleeper split' : ''}.</p>}
+    </>
+  );
+}
+
+function RestSign({ status, binding, again }: { status: DutyStatus; binding: FullEvaluation['binding']; again: DriveAgain | null }) {
+  if (status === 'D' || again?.off === null) return <Sign kind="stop">Out of hours</Sign>;
+  if (status === 'OFF' || status === 'SB') return <Sign kind="rest">{binding === 'BREAK_30' ? 'On break' : 'Resting'}</Sign>;
+  return binding === 'BREAK_30' ? <Sign kind="warn">Break due</Sign> : <Sign kind="stop">Out of hours</Sign>;
+}
+
+function RestHero({ s, now, ev, again, tail, dissolve }: { s: State; now: number; ev: FullEvaluation; again: DriveAgain; tail?: ComponentChildren; dissolve?: boolean }) {
+  const status = s.current?.status ?? 'OFF';
+  const resting = status === 'OFF' || status === 'SB';
+  const tone = again.off === null ? 'bad' : ev.binding === 'BREAK_30' || ev.binding === 'CYCLE' || !resting ? 'warn' : '';
+  const why = <button class="link" onClick={() => openSheet({ kind: 'why' })}><Icon d={I.info} size={18} /> Why?</button>;
+  const share = useShareButton(shareText(ev, again.off));
+  return (
+    <section class={['hero', tone, dissolve ? 'now-card-dissolve' : ''].filter(Boolean).join(' ')}>
+      <RestSign status={status} binding={ev.binding} again={again} />
+      {status === 'D' && <p class="hero-lead">No driving time left — stop driving.</p>}
+      <RestAdvice status={status} now={now} ev={ev} again={again} />
       <div class="hero-foot"><span class="hero-actions">{share}{why}</span></div>
       {tail}
       <CardSwitchSlot />
@@ -1827,6 +1830,7 @@ function TopBar({ ev, now, s, inert, ariaHidden, onNow, onSettings, settingsActi
         <span class="pill" style={`--led: ${STATUS_COLOR[status]}`}>{segLabel(status, s.current?.note)}{s.current ? ` · ${dur(now - currentRunStart(s, now))}` : ''}</span>
         <span class="top-right">
           <span class="muted clock">{s.nowOverride ? `SIM ${clock(now)}` : clock(now)}</span>
+          {onNow && <button type="button" class="theme-btn gear-btn" aria-label="Plain Rules" title="Plain Rules" onClick={() => setState({ tab: 'plainrules', planReturn: 'now' })}><Icon d={I.book} size={20} /></button>}
           <button type="button" class={settingsActive ? 'theme-btn gear-btn on' : 'theme-btn gear-btn'} aria-label="Settings" title="Settings" aria-current={settingsActive ? 'page' : undefined} onClick={onSettings}><Icon d={I.gear} size={18} /></button>
           <button class="theme-btn" data-theme-current={curTheme} aria-label={`Switch to ${nextAria} theme`} title={`Switch to ${nextAria} theme`} onClick={() => chooseTheme(next)}><Icon d={nextIcon} size={18} /><span class="theme-word">{nextLabel}</span></button>
         </span>
@@ -2116,9 +2120,10 @@ function StopDate({ d }: { d: string }) {
   const m = /^(\S+) (\S+) (\S+)$/.exec(d);
   return m ? <>{m[1]} <span class="sd-mon">{m[2]} </span>{m[3]}</> : <>{d}</>;
 }
-function HeroDrive({ ev, basis, dissolve }: { ev: FullEvaluation; basis?: 'log' | 'estimate' | 'demo'; dissolve?: boolean }) {
-  const share = useShareButton(shareText(ev, null));
-  const tone = ev.driveNow < 60 ? 'warn' : 'good';
+function HeroDrive({ ev, now, status, again, basis, dissolve }: { ev: FullEvaluation; now: number; status: DutyStatus; again: DriveAgain | null; basis?: 'log' | 'estimate' | 'demo'; dissolve?: boolean }) {
+  const share = useShareButton(shareText(ev, again?.off ?? null));
+  const stopped = ev.driveNow <= 0;
+  const tone = stopped ? 'bad' : ev.driveNow < 60 ? 'warn' : 'good';
   const left = dur(ev.driveNow);
   // The full-date stop time from Declutter #1 is too wide for one line inside the dial at phone
   // widths — it wrapped mid-string and crossed the ring. Stack it deliberately instead: the date
@@ -2127,13 +2132,16 @@ function HeroDrive({ ev, basis, dissolve }: { ev: FullEvaluation; basis?: 'log' 
   const [stopDate, stopTime] = clockFull(ev.mustStopBy).split(', ');
   return (
     <section class={dissolve ? 'hero now-card-dissolve' : 'hero'}>
-      {tone === 'warn' ? <Sign kind="warn">Under 1 hour</Sign> : <Sign kind="go">Hours left</Sign>}
-      <Dial share={bindingShare(ev)} hours={bindingHours(ev)} tone={tone === 'warn' ? 'warn' : 'calm'} size={270} basis={basis}>
-        <div class="hero-label">You can drive</div>
+      {stopped ? <RestSign status={status} binding={ev.binding} again={again} />
+        : tone === 'warn' ? <Sign kind="warn">Under 1 hour</Sign> : <Sign kind="go">Hours left</Sign>}
+      {stopped && status === 'D' && <p class="hero-lead">No driving time left — stop driving.</p>}
+      <Dial share={stopped ? 0 : bindingShare(ev)} hours={bindingHours(ev)} tone={tone === 'good' ? 'calm' : tone} size={270} basis={basis}>
+        <div class="hero-label">{stopped ? 'Driving time left' : 'You can drive'}</div>
         <div class={`hero-value ${tone}`}>{left}</div>
-        <div class="hero-stop"><span class="hero-stop-date">Stop by <StopDate d={stopDate} /></span>{' '}<span class="hero-stop-time">{stopTime}</span></div>
+        {!stopped && <div class="hero-stop"><span class="hero-stop-date">Stop by <StopDate d={stopDate} /></span>{' '}<span class="hero-stop-time">{stopTime}</span></div>}
         {basis === 'estimate' && <div class="hero-basis">estimate</div>}
       </Dial>
+      {stopped && again && <RestAdvice status={status} now={now} ev={ev} again={again} compact />}
       <div class="hero-foot">
         <span class="limit-plate">{bindingSentence(ev)}</span>
         <span class="hero-actions">{share}<button class="link" data-why onClick={() => openSheet({ kind: 'why' })}><Icon d={I.info} size={18} /> Why?</button></span>
@@ -2945,11 +2953,7 @@ function NowTab({
             : ev.driveNow > 0 || !again
             ? <TimelineDrive key={s.nowCard} s={s} now={now} ev={ev} basis={basis} onTrack={onTrack} dissolve={cardDissolve} />
             : <RestHero key={s.nowCard} s={s} now={now} ev={ev} again={again} dissolve={cardDissolve} tail={<TimeAxis from={now} lanes={comebackLanes(s, ev, again, l3?.sbAt ?? null, l3 ? () => openSheet({ kind: 'lever', lever: l3 }) : undefined)} hazard={status === 'ON' || status === 'D'} twin={comebackTwin(ev, again, l3?.sbAt ?? null)} onTrack={onTrack} />} />
-        ) : (
-          ev.driveNow > 0 || !again
-            ? <HeroDrive key={s.nowCard} ev={ev} basis={basis} dissolve={cardDissolve} />
-            : <RestHero key={s.nowCard} s={s} now={now} ev={ev} again={again} dissolve={cardDissolve} />
-        )}
+        ) : <HeroDrive key={s.nowCard} ev={ev} now={now} status={status} again={again} basis={basis} dissolve={cardDissolve} />}
         </CardSwitchCtx.Provider>
         {/* The scrubber's entry without the picture (the axis is aria-hidden): one plain
             button for a screen reader or a keyboard, into the same preview. */}
@@ -6186,6 +6190,13 @@ function PlanTab({ s, now, ev, isActive = true }: { s: State; now: number; ev: F
       <Icon d={I.next} />
     </button>
   );
+  const plainRulesItem = (
+    <button type="button" class="rowbtn plain-rules-entry" data-plan-tool="plainrules" onClick={() => setState({ tab: 'plainrules', planReturn: 'plan' })}>
+      <Icon d={I.book} />
+      <span class="plan-text"><b>Plain Rules</b><span class="muted small">Look up hours-of-service rules by situation.</span></span>
+      <Icon d={I.next} />
+    </button>
+  );
   const simplePlan = !!(s.firstRunSimple && historyBasis(s, now) === 'fresh');
   if (simplePlan && !planTrialStatus(s.planTrial).locked) {
     return (
@@ -6201,6 +6212,7 @@ function PlanTab({ s, now, ev, isActive = true }: { s: State; now: number; ev: F
         <button type="button" class="wide first-run-more-btn" data-plan-show-all="1" onClick={() => setState({ firstRunSimple: false })}>
           Show all planning tools
         </button>
+        {plainRulesItem}
       </>
     );
   }
@@ -6291,6 +6303,8 @@ function PlanTab({ s, now, ev, isActive = true }: { s: State; now: number; ev: F
           <Icon d={I.next} />
         </button>
       </div>
+      <h2 class="plan-section-head">Reference</h2>
+      {plainRulesItem}
     </>
   );
 }
@@ -13494,10 +13508,10 @@ export const BAR_ORDER: State['tab'][] = ['plan', 'now', 'log'];
 /** The panel the bottom bar lights for a tab: the planning screens sit under Plan (declutter
  * patch, 2026-11-05; Capstone C3 D10-A moved recap/history there too). */
 export function navPanelOf(t: State['tab']): State['tab'] {
-  return t === 'split' || t === 'trip' || t === 'load' || t === 'recap' || t === 'history' ? 'plan' : t;
+  return t === 'split' || t === 'trip' || t === 'load' || t === 'recap' || t === 'history' || t === 'plainrules' ? 'plan' : t;
 }
 
-type PlanToolId = 'load' | 'split' | 'trip' | 'recap' | 'history' | 'week' | 'rollout' | 'rescue' | 'stack' | 'motel' | 'legal' | 'flip' | 'miles' | 'myweek';
+type PlanToolId = 'load' | 'split' | 'trip' | 'recap' | 'history' | 'week' | 'rollout' | 'rescue' | 'stack' | 'motel' | 'legal' | 'flip' | 'miles' | 'myweek' | 'plainrules';
 
 const PLAN_TOOL_LABEL: Record<PlanToolId, string> = {
   load: 'Can I take this load?',
@@ -13514,10 +13528,11 @@ const PLAN_TOOL_LABEL: Record<PlanToolId, string> = {
   flip: 'Flip My Clock',
   miles: 'Miles Left in My 70',
   myweek: 'My Week',
+  plainrules: 'Plain Rules',
 };
 
 function activePlanToolOf(tab: State['tab'], weekOpen: boolean, rolloutOpen: boolean, rescueOpen: boolean, stackOpen: boolean, motelOpen: boolean, legalOpen: boolean, flipOpen: boolean, milesOpen: boolean, myWeekOpen: boolean): PlanToolId | null {
-  if (tab === 'load' || tab === 'split' || tab === 'trip' || tab === 'recap' || tab === 'history') return tab;
+  if (tab === 'load' || tab === 'split' || tab === 'trip' || tab === 'recap' || tab === 'history' || tab === 'plainrules') return tab;
   if (tab === 'plan') {
     if (myWeekOpen) return 'myweek';
     if (weekOpen) return 'week';
@@ -13995,7 +14010,11 @@ function AppShell({ driverName }: { driverName: string }) {
   }, []);
   // The phone's Back button closes a panel, steps back to Plan or Now, then leaves (backnav.ts, re-check M11).
   useEffect(() => {
-    const nav = createBackNav(window.history, () => ({ tab: getState().tab === 'plan' ? (isMyWeekPlannerOpen() ? 'myweek' : isWeekPlannerOpen() ? 'week' : isRolloutPlannerOpen() ? 'rollout' : isRescuePlannerOpen() ? 'rescue' : isStackPlannerOpen() ? 'stack' : isMotelPlannerOpen() ? 'motel' : isLegalPlannerOpen() ? 'legal' : isFlipPlannerOpen() ? 'flip' : isMilesPlannerOpen() ? 'miles' : 'plan') : getState().tab, sheet: currentSheet() !== null }),
+    const nav = createBackNav(window.history, () => {
+      const { tab, planReturn } = getState();
+      const tool = activePlanToolOf(tab, isWeekPlannerOpen(), isRolloutPlannerOpen(), isRescuePlannerOpen(), isStackPlannerOpen(), isMotelPlannerOpen(), isLegalPlannerOpen(), isFlipPlannerOpen(), isMilesPlannerOpen(), isMyWeekPlannerOpen());
+      return { tab: tool ?? tab, sheet: currentSheet() !== null, fromNow: (tab === 'plainrules' || tab === 'split') && planReturn === 'now' };
+    },
       { closeSheet: sheetBack, goTo: (tab) => { if (getState().tab === 'settings' && tab === 'now') { setState({ tab: settingsReturnTab.current }); return; } openMyWeekPlanner(false); openWeekPlanner(false); openRolloutPlanner(false); openRescuePlanner(false); openStackPlanner(false); openMotelPlanner(false); openLegalPlanner(false); openFlipPlanner(false); openMilesPlanner(false); setState({ tab }); } });
     backNav = nav;
     const f = () => nav.onPop();
@@ -14285,11 +14304,9 @@ function AppShell({ driverName }: { driverName: string }) {
       >
         {displayedTool && (
           <>
-            {warnbox}
-            {themeNoticeCard}
-            <Notices ev={planEv} now={now} s={s} />
+            {displayedTool.tool !== 'plainrules' && <>{warnbox}{themeNoticeCard}<Notices ev={planEv} now={now} s={s} /></>}
             <TabBoundary key={`${displayedTool.tool}-${displayedTool.epoch}`} tab={displayedTool.tool}>
-              <PlanAccess key={`${displayedTool.tool}-${displayedTool.epoch}`} s={s} free={['split', 'legal', 'history'].includes(displayedTool.tool)}
+              <PlanAccess key={`${displayedTool.tool}-${displayedTool.epoch}`} s={s} free={['split', 'legal', 'history', 'plainrules'].includes(displayedTool.tool)}
                 savedResult={displayedTool.tool === 'load' ? s.loadCheck.answered : undefined}
                 onBack={() => { openMyWeekPlanner(false); openWeekPlanner(false); openRolloutPlanner(false); openRescuePlanner(false); openStackPlanner(false); openMotelPlanner(false); openLegalPlanner(false); openFlipPlanner(false); openMilesPlanner(false); setState({ tab: 'plan' }); }}>
               {displayedTool.tool === 'myweek' && <MyWeekTab s={s} now={now} active={inPlanTool && myWeekOpen} onBack={() => openMyWeekPlanner(false)} />}
@@ -14299,6 +14316,13 @@ function AppShell({ driverName }: { driverName: string }) {
               {displayedTool.tool === 'stack' && <StackTab s={s} now={now} onBack={() => openStackPlanner(false)} />}
               {displayedTool.tool === 'motel' && <MotelTab s={s} now={now} onBack={() => openMotelPlanner(false)} />}
               {displayedTool.tool === 'legal' && <LegalTab s={s} now={now} onBack={() => openLegalPlanner(false)} />}
+              {displayedTool.tool === 'plainrules' && <>
+                <BackToPlan s={s} />
+                <PlainRules onTry={(tool) => {
+                  if (tool === 'split') setState({ tab: 'split' });
+                  else openLegalPlanner(true);
+                }} />
+              </>}
               {displayedTool.tool === 'flip' && <FlipTab s={s} now={now} onBack={() => openFlipPlanner(false)} />}
               {displayedTool.tool === 'miles' && <MilesTab s={s} now={now} onBack={() => openMilesPlanner(false)} />}
               {displayedTool.tool === 'split' && <SplitTab s={s} now={now} ev={planEv} />}

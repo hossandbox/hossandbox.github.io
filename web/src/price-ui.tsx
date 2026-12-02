@@ -24,7 +24,7 @@ export function PlanPriceStatus({ s, compact = false }: { s: State; compact?: bo
     </>}
     {status.locked && <button type="button" class="primary wide" data-price-purchase="1" onClick={async () => setNotice(await requestUnlockPurchase())}>Unlock Plan — $9.99 one time</button>}
     {notice && <p role="status" data-price-purchase-notice="1">{notice}</p>}
-    <p class="small">The core app, Split Lab, and Can I Legally Use It? stay free forever.</p>
+    <p class="small">The core app, Plain Rules, Split Lab, and Can I Legally Use It? stay free forever.</p>
   </div>;
 }
 

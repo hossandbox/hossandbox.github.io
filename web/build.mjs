@@ -1,5 +1,6 @@
 import { build } from 'esbuild';
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { relative } from 'node:path';
 
 const BUILD = new Date().toISOString().slice(0, 16).replace('T', ' ');
 mkdirSync('dist', { recursive: true });
@@ -11,7 +12,7 @@ for (const f of readdirSync('dist')) {
   if (/^chunk-.*\.js(\.map)?$/.test(f)) rmSync(`dist/${f}`);
 }
 
-await build({
+const { metafile } = await build({
   entryPoints: ['src/main.tsx'],
   bundle: true,
   minify: true,
@@ -22,6 +23,7 @@ await build({
   entryNames: 'app',
   chunkNames: 'chunk-[hash]',
   splitting: true,
+  metafile: true,
   jsx: 'automatic',
   jsxImportSource: 'preact',
   define: { __BUILD__: JSON.stringify(BUILD) },
@@ -50,7 +52,22 @@ for (const variant of ['lstm', 'simd-lstm', 'relaxedsimd-lstm']) {
 // small model under-reading, this one line is the whole change.
 cpSync('node_modules/@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz', 'dist/ocr/eng.traineddata.gz');
 
-// stamp the service worker so caches roll over on each deploy
-const sw = readFileSync('dist/sw.js', 'utf8').replace("self.__BUILD__ || 'dev'", JSON.stringify(BUILD));
+// Precache the app's static imports so the first offline launch works after installation.
+// OCR's dynamic imports still load on demand.
+const shellChunks = new Set();
+function collectShellChunks(file) {
+  for (const entry of metafile.outputs[file].imports) {
+    if (entry.kind !== 'import-statement' || entry.external || shellChunks.has(entry.path)) continue;
+    shellChunks.add(entry.path);
+    collectShellChunks(entry.path);
+  }
+}
+collectShellChunks('dist/app.js');
+const shellPaths = [...shellChunks].map((file) => './' + relative('dist', file));
+
+// Stamp the service worker so caches roll over on each deploy.
+const sw = readFileSync('dist/sw.js', 'utf8')
+  .replace("self.__BUILD__ || 'dev'", JSON.stringify(BUILD))
+  .replace('/* app shell chunks */ []', JSON.stringify(shellPaths));
 writeFileSync('dist/sw.js', sw);
 console.log('built', BUILD);
