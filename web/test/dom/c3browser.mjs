@@ -107,7 +107,7 @@ for (const [W, H] of [[412, 915], [360, 640]]) {
     await tapText(page, 'button', /^Close$/); await page.evaluate(() => document.querySelector('.sheet-backdrop')?.click()); await page.waitForTimeout(150);
     await tapText(page, 'button', /^Next: time at the receiver/); await page.waitForTimeout(120);
     await tapText(page, 'button', /^Next: appointment time/); await page.waitForTimeout(150);
-    const q35 = await page.evaluate(() => ({ q: document.querySelector('h1.flow-q')?.textContent, chips: [...document.querySelectorAll('.chips button')].map((b) => [b.textContent, Math.round(b.getBoundingClientRect().height)]) }));
+    const q35 = await page.evaluate(() => ({ q: document.querySelector('.flow-body > .card > h2')?.textContent, chips: [...document.querySelectorAll('.chips button')].map((b) => [b.textContent, Math.round(b.getBoundingClientRect().height)]) }));
     ok(`${tag} Load q3½: "Appointment at the receiver?" with two >= 56px answers`, q35.q === 'Appointment at the receiver?' && q35.chips.length === 2 && q35.chips.every(([, h]) => h >= 56), JSON.stringify(q35));
     ov = await overflow(page);
     ok(`${tag} Load q3½: no horizontal overflow`, ov.wide === 0 && ov.docW <= ov.vw, JSON.stringify(ov));
@@ -120,7 +120,7 @@ for (const [W, H] of [[412, 915], [360, 640]]) {
     await toLoad(page);
     const a = await page.evaluate(() => { const s = document.querySelector('section.verdict.appt'); const d = document.querySelector('.row.dispatch button'); return { text: s?.textContent, cls: s?.className, dispatch: d && [d.textContent.trim(), Math.round(d.getBoundingClientRect().height)] }; });
     const want = label === 'late' ? /Late by .+ — earliest arrival / : /On time — .+ to spare/;
-    ok(`${tag} Load answer (${label}): the appointment line shows in the ${label === 'late' ? 'No' : 'Yes'} look`, !!a.text && want.test(a.text) && a.cls.includes(label === 'late' ? 'no' : 'yes'), JSON.stringify(a));
+    ok(`${tag} Load answer (${label}): the appointment line shows in the ${label === 'late' ? 'No' : 'Yes'} look`, !!a.text && want.test(a.text) && a.cls.split(' ').includes(label === 'late' ? 'bad' : 'good'), JSON.stringify(a));
     ok(`${tag} Load answer (${label}): [Text dispatch] is a >= 48px key`, a.dispatch && a.dispatch[0] === 'Text dispatch' && a.dispatch[1] >= 48, JSON.stringify(a.dispatch));
     const ov = await overflow(page);
     ok(`${tag} Load answer (${label}): no horizontal overflow`, ov.wide === 0 && ov.docW <= ov.vw, JSON.stringify(ov));

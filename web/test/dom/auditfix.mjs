@@ -915,15 +915,16 @@ await section(async () => {
   ok('A6 Load check step 1: defaults to 550 mi and shows "Step 1 of 4" under the bar', /550\s*mi/.test(s1) && /Step 1 of 4/.test(s1), s1.slice(0, 220));
   await tap(p, 'button.flow-next', /Next: when you leave/, 250);
   await tap(p, 'button.flow-next', /Next: appointment time/, 250);
+  const questionTitle = () => p.locator('.page.is-active .flow-body > .card > h2').textContent();
   const s3 = await pageText(p);
-  ok('A6 Load check step 3: asks Appointment BEFORE receiver dwell ("Step 3 of 4 — Optional")', /Step 3 of 4 — Optional/.test(s3) && /Appointment at the receiver\?/.test(s3), s3.slice(0, 220));
+  ok('A6 Load check step 3: asks Appointment BEFORE receiver dwell ("Step 3 of 4 — Optional")', /Step 3 of 4 — Optional/.test(s3) && await questionTitle() === 'Appointment at the receiver?', s3.slice(0, 220));
   await tap(p, '.page.is-active button', /^Pick a time$/, 250);
   const apptBtn = await p.evaluate(() => document.querySelector('.sheet button.ed-go')?.textContent ?? '');
   ok('A6 Appointment picker defaults to computed arrival rounded up to a future whole hour (:00)', /Appointment [A-Z][a-z]{2} [A-Z][a-z]{2} \d+, \d\d:00$/.test(apptBtn), apptBtn);
   await closeSheet(p);
   await tap(p, 'button.flow-next', /Next: time at the receiver/, 250);
   const s4 = await pageText(p);
-  ok('A6 Load check step 4: asks "How long at the receiver?" ("Step 4 of 4")', /Step 4 of 4/.test(s4) && /How long at the receiver\?/.test(s4), s4.slice(0, 220));
+  ok('A6 Load check step 4: asks "How long at the receiver?" ("Step 4 of 4")', /Step 4 of 4/.test(s4) && await questionTitle() === 'How long at the receiver?', s4.slice(0, 220));
   await go(p, 'Plan'); await tap(p, 'main button.plan-item', /Plan a run/, 600);
   const a7 = await p.evaluate(() => {
     const pg = document.querySelector('.page.is-active');

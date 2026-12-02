@@ -171,13 +171,13 @@ await pin('M7e. appointment Mon 16:00 → "Late by 2h 32m — earliest arrival M
   await loadAnswer({ miles: 300, dwell: 120, dwellOff: false, appt: CD(9, 16, 0) });
   const sec = all((n) => n.localName === 'section' && cls(n).includes('appt'))[0];
   if (!sec) return 'no appointment line';
-  return (sec.textContent.includes('Late by 2h 32m — earliest arrival Mon Nov 9, 18:32') && cls(sec).includes('no') && /Appointment Mon Nov 9, 16:00/.test(sec.textContent)) || sec.textContent;
+  return (sec.textContent.includes('Late by 2h 32m — earliest arrival Mon Nov 9, 18:32') && cls(sec).includes('bad') && /Appointment Mon Nov 9, 16:00/.test(sec.textContent)) || sec.textContent;
 });
 
 await pin('M7f. appointment Tue 06:00 → "On time — 11h 28m to spare", the Yes look', async () => {
   await loadAnswer({ miles: 300, dwell: 120, dwellOff: false, appt: CD(10, 6, 0) });
   const sec = all((n) => n.localName === 'section' && cls(n).includes('appt'))[0];
-  return (sec && sec.textContent.includes('On time — 11h 28m to spare') && cls(sec).includes('yes')) || (sec ? sec.textContent : 'none');
+  return (sec && sec.textContent.includes('On time — 11h 28m to spare') && cls(sec).includes('good')) || (sec ? sec.textContent : 'none');
 });
 
 await pin('M7g. boundary: an appointment exactly at wheels-stop reads "On time — 0m to spare"; one minute earlier is late by 1m', async () => {

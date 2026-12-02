@@ -12406,7 +12406,8 @@ function LoadTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
   const head = (n: number) => (
     <>
       <div class="flow-head">
-        <button class="back flow-back" aria-label={n === 1 ? `Back to ${returnLabel}` : 'Previous question'} onClick={() => (n === 1 ? setState({ tab: s.planReturn }) : setStep(n - 1))}><Icon d={I.back} /><b>Can I take this load?</b></button>
+        <button class="back" aria-label={n === 1 ? `Back to ${returnLabel}` : 'Previous question'} onClick={() => (n === 1 ? setState({ tab: s.planReturn }) : setStep(n - 1))}><Icon d={I.back} /> {n === 1 ? returnLabel : 'Previous question'}</button>
+        <h1 class="screen-title">Can I take this load?</h1>
       </div>
       <StepCount at={n} of={FLOW_SCREENS} label={n === 3 ? 'Optional' : undefined} optAt={3} barClass="flow-dots" />
     </>
@@ -12428,14 +12429,19 @@ function LoadTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
       <>
         {head(1)}
         <div key="s1" class={stepSwap ? 'flow-body step-dissolve' : 'flow-body'}>
-        <h1 class="flow-q">How far is the load?</h1>
-        <p class="muted">Miles from here to the receiver.</p>
-        <div class="bignum"><b>{lc.miles}</b> mi</div>
-        <div class="steps4">{[-50, -10, 10, 50].map((d) => <button key={d} aria-label={`${d > 0 ? 'Add' : 'Take off'} ${Math.abs(d)} miles`} onClick={() => { setMilesText(null); setLoad({ miles: Math.min(3000, Math.max(1, lc.miles + d)) }); }}>{d > 0 ? `+${d}` : `−${-d}`}</button>)}</div>
-        <label>Or type the miles<input type="number" inputMode="numeric" min={1} max={3000} step={1} required aria-invalid={milesProblem ? 'true' : undefined} aria-describedby={milesProblem ? 'miles-problem' : undefined} value={milesText ?? String(lc.miles)} onInput={(e) => { const v = (e.target as HTMLInputElement).value; if (loadMilesProblem(v)) setMilesText(v); else { setMilesText(null); setLoad({ miles: Math.round(Number(v)) }); } }} /></label>
-        {milesProblem && <p class="warnbox small" id="miles-problem" role="alert">{milesProblem}</p>}
-        {chips([[250, '250'], [400, '400'], [550, '550'], [700, '700'], [900, '900']] as [number, string][], milesProblem ? NaN : lc.miles, (v) => { setMilesText(null); setLoad({ miles: v }); })}
-        {next(1, 'Next: when you leave', !!milesProblem)}
+          <Card title="How far is the load?">
+            <div class="trip-field">
+              <div class="load-distance">
+                <p class="muted small">Miles from here to the receiver.</p>
+                <b class="stat-value mono">{lc.miles} mi</b>
+              </div>
+              <div class="steps4">{[-50, -10, 10, 50].map((d) => <button key={d} aria-label={`${d > 0 ? 'Add' : 'Take off'} ${Math.abs(d)} miles`} onClick={() => { setMilesText(null); setLoad({ miles: Math.min(3000, Math.max(1, lc.miles + d)) }); }}>{d > 0 ? `+${d}` : `−${-d}`}</button>)}</div>
+              <label>Or type the miles<input type="number" inputMode="numeric" min={1} max={3000} step={1} required aria-invalid={milesProblem ? 'true' : undefined} aria-describedby={milesProblem ? 'miles-problem' : undefined} value={milesText ?? String(lc.miles)} onInput={(e) => { const v = (e.target as HTMLInputElement).value; if (loadMilesProblem(v)) setMilesText(v); else { setMilesText(null); setLoad({ miles: Math.round(Number(v)) }); } }} /></label>
+              {milesProblem && <p class="warnbox small" id="miles-problem" role="alert">{milesProblem}</p>}
+              {chips([[250, '250'], [400, '400'], [550, '550'], [700, '700'], [900, '900']] as [number, string][], milesProblem ? NaN : lc.miles, (v) => { setMilesText(null); setLoad({ miles: v }); })}
+            </div>
+          </Card>
+          {next(1, 'Next: when you leave', !!milesProblem)}
         </div>
       </>
     );
@@ -12445,19 +12451,21 @@ function LoadTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
       <>
         {head(2)}
         <div key="s2" class={stepSwap ? 'flow-body step-dissolve' : 'flow-body'}>
-        <h1 class="flow-q">When will you leave?</h1>
-        {chips([[0, 'Now'], [30, 'In 30 min'], [60, 'In 1 hour'], [120, 'In 2 hours']] as [number, string][], lc.leaveIn, (v) => setLoad({ leaveIn: v }))}
-        {/* Capstone C3 (M7): a typed departure, past the chips' two hours, on the Log editor's big clock. */}
-        <button class={`wide pick-time${[0, 30, 60, 120].includes(lc.leaveIn) ? '' : ' on'}`} onClick={() => openSheet({ kind: 'loadtime', field: 'leave' })}>Pick a time</button>
-        {![0, 30, 60, 120].includes(lc.leaveIn) && <p class="small"><b>Leaving at {clock(now + lc.leaveIn)}</b> — in {dur(lc.leaveIn)}.</p>}
-        {lc.leaveIn > 0 && (
-          <>
-            <h3>Until then, you will be</h3>
-            {chips([[false, STATUS_LABEL.ON], [true, STATUS_LABEL.OFF]] as [boolean, string][], lc.waitOff, (v) => setLoad({ waitOff: v }))}
-            <p class="muted small">{lc.waitOff ? 'Only choose off duty if you really will be: it can count as rest.' : 'On duty earns no rest credit, so the answer can only come out on the careful side.'}</p>
-          </>
-        )}
-        {next(2, 'Next: appointment time')}
+          <Card title="When will you leave?">
+            <div class="trip-field">
+              {chips([[0, 'Now'], [30, 'In 30 min'], [60, 'In 1 hour'], [120, 'In 2 hours']] as [number, string][], lc.leaveIn, (v) => setLoad({ leaveIn: v }))}
+              <button class={`wide pick-time trip-dep${[0, 30, 60, 120].includes(lc.leaveIn) ? '' : ' on'}`} onClick={() => openSheet({ kind: 'loadtime', field: 'leave' })}>Pick a time</button>
+              {![0, 30, 60, 120].includes(lc.leaveIn) && <p class="small"><b>Leaving at <span class="mono">{clock(now + lc.leaveIn)}</span></b> — in {dur(lc.leaveIn)}.</p>}
+            </div>
+            {lc.leaveIn > 0 && (
+              <div class="trip-field">
+                <h3 class="trip-field-head">Until then, you will be</h3>
+                <Toggle options={[[false, STATUS_LABEL.ON], [true, STATUS_LABEL.OFF]]} value={lc.waitOff} onChange={(v) => setLoad({ waitOff: v })} />
+                <p class="muted small">{lc.waitOff ? 'Only choose off duty if you really will be: it can count as rest.' : 'On duty earns no rest credit, so the answer can only come out on the careful side.'}</p>
+              </div>
+            )}
+          </Card>
+          {next(2, 'Next: appointment time')}
         </div>
       </>
     );
@@ -12467,14 +12475,17 @@ function LoadTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
       <>
         {head(3)}
         <div key="s3" class={stepSwap ? 'flow-body step-dissolve' : 'flow-body'}>
-        <h1 class="flow-q">Appointment at the receiver?</h1>
-        <p class="muted">With a time, the answer says whether you make it.</p>
-        <div class="chips">
-          <button class={appt === null ? 'on' : ''} aria-pressed={appt === null} onClick={() => { setLoad({ appt: null }); setStep(4); }}>No appointment</button>
-          <button class={appt !== null ? 'on' : ''} aria-pressed={appt !== null} onClick={() => openSheet({ kind: 'loadtime', field: 'appt' })}>Pick a time</button>
-        </div>
-        {appt !== null && <p class="small"><b>Appointment {clockFull(appt)}</b></p>}
-        {next(3, 'Next: time at the receiver')}
+          <Card title="Appointment at the receiver?">
+            <div class="trip-field">
+              <p class="muted small">With a time, the answer says whether you make it.</p>
+              <div class="chips">
+                <button class={appt === null ? 'on' : ''} aria-pressed={appt === null} onClick={() => { setLoad({ appt: null }); setStep(4); }}>No appointment</button>
+                <button class={appt !== null ? 'on' : ''} aria-pressed={appt !== null} onClick={() => openSheet({ kind: 'loadtime', field: 'appt' })}>Pick a time</button>
+              </div>
+              {appt !== null && <p class="small"><b>Appointment <span class="mono">{clockFull(appt)}</span></b></p>}
+            </div>
+          </Card>
+          {next(3, 'Next: time at the receiver')}
         </div>
       </>
     );
@@ -12484,11 +12495,16 @@ function LoadTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
       <>
         {head(4)}
         <div key="s4" class={stepSwap ? 'flow-body step-dissolve' : 'flow-body'}>
-        <h1 class="flow-q">How long at the receiver?</h1>
-        {chips([[0, 'None'], [30, '30 min'], [60, '1 hour'], [120, '2 hours'], [180, '3 hours'], [240, '4 hours']] as [number, string][], lc.dwell, (v) => setLoad({ dwell: v }))}
-        <h3>While you are there, you are</h3>
-        {chips([[false, 'On duty (unloading)'], [true, 'Off duty (relieved)']] as [boolean, string][], lc.dwellOff, (v) => setLoad({ dwellOff: v }))}
-        {next(4, 'Show me the answer')}
+          <Card title="How long at the receiver?">
+            <div class="trip-field">
+              {chips([[0, 'None'], [30, '30 min'], [60, '1 hour'], [120, '2 hours'], [180, '3 hours'], [240, '4 hours']] as [number, string][], lc.dwell, (v) => setLoad({ dwell: v }))}
+            </div>
+            <div class="trip-field">
+              <h3 class="trip-field-head">While you are there, you are</h3>
+              <Toggle options={[[false, 'On duty (unloading)'], [true, 'Off duty (relieved)']]} value={lc.dwellOff} onChange={(v) => setLoad({ dwellOff: v })} />
+            </div>
+          </Card>
+          {next(4, 'Show me the answer')}
         </div>
       </>
     );
@@ -12496,30 +12512,26 @@ function LoadTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
   return (
     <>
       <div class="flow-head">
-        <button class="back flow-back" aria-label={`Back to ${returnLabel}`} onClick={() => setState({ tab: s.planReturn })}><Icon d={I.back} /><b>Can I take this load?</b></button>
+        <button class="back" aria-label={`Back to ${returnLabel}`} onClick={() => setState({ tab: s.planReturn })}><Icon d={I.back} /> {returnLabel}</button>
+        <h1 class="screen-title">Can I take this load?</h1>
       </div>
       <PlanResult run={{ visible: !!admitted, showCurrent: !!admitted }}>
       <div key="s5" class={stepSwap ? 'flow-body step-dissolve' : 'flow-body'}>
-      <section class={`verdict ${best.feasible ? 'yes' : 'no'}`}>
-        <div class="verdict-label">{provisional ? 'Verdict (provisional)' : 'Verdict'}</div>
-        {/* A sign, not a slab (patch 16, P1c): the word rides on the card surface with an icon and
-            an edge in the verdict colour, so the answer reads in grayscale and colour-blindness
-            and stops flooding the cab with light at night — the solid fills measured 157×/87×
-            the night background. The words themselves are unchanged. */}
-        <div class="verdict-big"><Icon d={best.feasible ? I.check : I.x} size={32} /> {best.feasible ? 'Yes, it’s legal' : 'No — not legal as planned'}</div>
-        {/* The Yes names the rest plan it stands on (patch 16, P12): display only — the strategy
-            and its plan are the ones already computed above, nothing new is worked out. */}
-        {best.feasible && <div class="verdict-plan">{strategyKey === 'split' ? 'using a sleeper split — log the rests exactly as shown' : strategyKey === 'restart34' ? 'using a 34-hour restart' : 'using 10-hour breaks'}</div>}
-        {/* D17 (label patch, 2026-11-20): presentation-only relabel; appointment-wait modelling stays held. */}
-        <div class="verdict-sub">{best.arrival > best.driveEnd ? `Could be unloaded by (if they take you on arrival) ${clockFull(best.arrival)}` : `There by ${clockFull(best.driveEnd)}`}</div>
-        {best.feasible && advice?.latest != null && <div class="verdict-sub">Leave by {clockFull(advice.latest)} at the latest.</div>}
-        {!best.feasible && advice?.fix && <div class="verdict-sub">+{dur(advice.fix.minutes)} off duty before you leave → legal, {advice.fix.plan.arrival > advice.fix.plan.driveEnd ? `unloaded by ${clockFull(advice.fix.plan.arrival)}` : `there by ${clockFull(advice.fix.plan.driveEnd)}`}.</div>}
-        {/* M4 (load side): submit the suggested departure and wait. Draft undo can restore
-            the previous answer without editing the log. */}
-        {!locked && <>
-          {!best.feasible && loadFix && <button class="primary wide fixit" onClick={() => replaceLoadDraft({ leaveIn: loadFix.leaveIn, waitOff: true })}>{loadFix.label}</button>}
-        </>}
-        {!best.feasible && advice?.fixSearched && !advice.fix && <div class="verdict-sub">No amount of extra rest before leaving makes this one legal — the load itself has to change.</div>}
+      <section class={`card verdict ${best.feasible ? 'good' : 'bad'}`}>
+        <h2>{provisional ? 'Verdict (provisional)' : 'Verdict'}</h2>
+        <div class="load-verdict">
+          <div class="verdict-big"><Sign kind={best.feasible ? 'go' : 'stop'}>{best.feasible ? 'Yes, it’s legal' : 'No — not legal as planned'}</Sign></div>
+          {best.feasible && <div class="muted small">{strategyKey === 'split' ? 'using a sleeper split — log the rests exactly as shown' : strategyKey === 'restart34' ? 'using a 34-hour restart' : 'using 10-hour breaks'}</div>}
+          <div class="verdict-sub">{best.arrival > best.driveEnd ? `Could be unloaded by (if they take you on arrival) ${clockFull(best.arrival)}` : `There by ${clockFull(best.driveEnd)}`}</div>
+          {best.feasible && advice?.latest != null && <div class="verdict-sub">Leave by {clockFull(advice.latest)} at the latest.</div>}
+          {!best.feasible && advice?.fix && <div class="verdict-sub">+{dur(advice.fix.minutes)} off duty before you leave → legal, {advice.fix.plan.arrival > advice.fix.plan.driveEnd ? `unloaded by ${clockFull(advice.fix.plan.arrival)}` : `there by ${clockFull(advice.fix.plan.driveEnd)}`}.</div>}
+          {/* M4 (load side): submit the suggested departure and wait. Draft undo can restore
+              the previous answer without editing the log. */}
+          {!locked && <>
+            {!best.feasible && loadFix && <button class="primary wide fixit" onClick={() => replaceLoadDraft({ leaveIn: loadFix.leaveIn, waitOff: true })}>{loadFix.label}</button>}
+          </>}
+          {!best.feasible && advice?.fixSearched && !advice.fix && <div class="verdict-sub">No amount of extra rest before leaving makes this one legal — the load itself has to change.</div>}
+        </div>
       </section>
       {draftUndo && (
         <div class="row undo">
@@ -12533,9 +12545,9 @@ function LoadTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
       {best.feasible && appt !== null && (() => {
         const a = apptLine(appt, best.driveEnd);
         return (
-          <section class={`verdict appt ${a.onTime ? 'yes' : 'no'}`}>
-            <div class="verdict-label">Appointment {clockFull(appt)}</div>
-            <div class="appt-big"><Icon d={a.onTime ? I.check : I.x} size={26} /> {a.text}</div>
+          <section class={`card verdict appt ${a.onTime ? 'good' : 'bad'}`}>
+            <h2>Appointment {clockFull(appt)}</h2>
+            <div class="appt-big"><Icon d={a.onTime ? I.check : I.x} size={20} /> {a.text}</div>
             <button class="link" disabled={locked} onClick={() => openSheet({ kind: 'loadtime', field: 'appt', fromAnswer: true })}>Pick another time</button>
           </section>
         );
@@ -12548,12 +12560,14 @@ function LoadTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
         {best.arrival > best.driveEnd && <Stat label="Could be unloaded by (if they take you on arrival)" value={clockFull(best.arrival)} />}
         <Stat label={`Cycle left after ${best.arrival > best.driveEnd ? 'unloading' : 'arrival'}`} value={dur(best.cycleRemainingAtArrival)} />
       </div>
-      <ul class="answers">
-        <li><span>Load distance</span><b>{lc.miles} mi</b><button class="link" disabled={locked} onClick={() => setStep(1)}>Change</button></li>
-        <li><span>Leaving</span><b>{leaveWord}{lc.leaveIn ? (lc.waitOff ? ', off duty till then' : ', on duty till then') : ''}</b><button class="link" disabled={locked} onClick={() => setStep(2)}>Change</button></li>
-        <li><span>Appointment</span><b>{appt !== null ? clockFull(appt) : 'none'}</b><button class="link" disabled={locked} onClick={() => setStep(3)}>Change</button></li>
-        <li><span>At the receiver</span><b>{lc.dwell ? `${dur(lc.dwell)} ${lc.dwellOff ? 'off duty' : 'on duty'}` : 'none'}</b><button class="link" disabled={locked} onClick={() => setStep(4)}>Change</button></li>
-      </ul>
+      <Card>
+        <ul class="answers">
+          <li><span>Load distance</span><b>{lc.miles} mi</b><button class="link" disabled={locked} onClick={() => setStep(1)}>Change</button></li>
+          <li><span>Leaving</span><b>{leaveWord}{lc.leaveIn ? (lc.waitOff ? ', off duty till then' : ', on duty till then') : ''}</b><button class="link" disabled={locked} onClick={() => setStep(2)}>Change</button></li>
+          <li><span>Appointment</span><b>{appt !== null ? clockFull(appt) : 'none'}</b><button class="link" disabled={locked} onClick={() => setStep(3)}>Change</button></li>
+          <li><span>At the receiver</span><b>{lc.dwell ? `${dur(lc.dwell)} ${lc.dwellOff ? 'off duty' : 'on duty'}` : 'none'}</b><button class="link" disabled={locked} onClick={() => setStep(4)}>Change</button></li>
+        </ul>
+      </Card>
       <Card title="How it goes"><PlanCompare both={both} from={now} /></Card>
       <p class="trust">Assumes {s.mph} mph average, fuel and traffic included — change it under More.</p>
       <button class="primary wide" onClick={() => setState({ tab: 'now' })}>Done</button>

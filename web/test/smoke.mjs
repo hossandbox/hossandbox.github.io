@@ -1447,7 +1447,7 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
   if (/Verdict|How it goes/.test(h)) throw new Error('question 1 must not show the answer yet');
   if (!/aria-label="Add 50 miles"/.test(h) || !/aria-label="Take off 10 miles"/.test(h)) throw new Error('the miles steppers need spoken labels');
   // A6 (taste, 2026-11-20): untouched fresh loadCheck defaults to 550 mi (middle preset) and answer lists 4 Change rows (incl. Appointment).
-  if (!/<b>550<\/b> mi/.test(h)) throw new Error('A6: the big number must show the middle-preset default miles (550)');
+  if (!/<b class="stat-value mono">550 mi<\/b>/.test(h)) throw new Error('A6: the distance readout must show the middle-preset default miles (550)');
   // 2. once answered it opens on the answer, with each answer changeable
   setState({ loadCheck: { ...DL, miles: 300, dwell: 60, answered: true } });
   h = out('load/answer');
@@ -2787,7 +2787,7 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
   h = out('patch 7.1/after reset');
   if (!/How far is the load\?/.test(h) || !/Step 1 of 4/.test(h)) throw new Error('patch 7.1 (A6): after the reset the flow must open on Step 1 of 4');
   // A6 (taste, 2026-11-20): untouched stock draft renders at middle preset (550 mi).
-  if (!/<b>550<\/b> mi/.test(h)) throw new Error('patch 7.1 (A6): question 1 must show the middle-preset default miles (550) after the reset');
+  if (!/<b class="stat-value mono">550 mi<\/b>/.test(h)) throw new Error('patch 7.1 (A6): question 1 must show the middle-preset default miles (550) after the reset');
   if (/Verdict|Check another load/.test(h)) throw new Error('patch 7.1: question 1 must not show the verdict or its reset');
 
   // (d) the rename (added at Lorico's direction mid-build): every surface a driver sees says
@@ -3607,8 +3607,12 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
   //     line may appear — the fix search is not run and the no-fix sentence stays off,
   //     because the plan failed, not the load. (Slow pin: the pathological plan takes ~15s.)
   loadState({ miles: 3000, dwell: 0, dwellOff: false, leaveIn: 0, waitOff: false, answered: true }, 5);
-  t = txt10(out('load/verdict planner-limit No'));
+  const noVerdict = out('load/verdict planner-limit No');
+  t = txt10(noVerdict);
   if (!/No — not legal as planned/.test(t)) throw new Error('patch 10: the planner-limit trip must verdict No');
+  if (!/<section class="card verdict bad"><h2>[^<]+<\/h2><div class="load-verdict"><div class="verdict-big"><div class="sign sign-stop"><svg class="sign-shape" width="30"[^>]*><path class="sign-face"[^>]+><\/path><path class="sign-mark"[^>]+><\/path><\/svg><span class="sign-word">No — not legal as planned<\/span>/.test(noVerdict)) {
+    throw new Error('the No verdict must show its stop-sign shape and wording in the bad-tone Plan card');
+  }
   if (!/iteration limit/.test(t)) throw new Error('patch 10: the planner-limit warning must be the explanation shown');
   if (/before you leave → legal/.test(t) || /No amount of extra rest/.test(t)) throw new Error('patch 10: no load advice may ride on a planner failure');
 
@@ -5447,10 +5451,16 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
   for (const m of css16.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)) if (parseFloat(m[1]) < 12) throw new Error(`patch 16: a font-size under the 12px floor survives: ${m[0]}`);
   if (!/\.grid-label \{[^}]*font-size: 14px/.test(css16)) throw new Error('patch 16: the grid labels must be 14 units');
   if (!/\.trust \{[^}]*font-size: 15px; font-weight: 600/.test(css16)) throw new Error('patch 16: the .trust role must exist at 15px semibold');
-  // P1c: the verdict is a sign — an edge and an icon in the verdict colour, never a solid fill.
-  if (!/border-left: 8px solid var\(--good\)/.test(rule16('.verdict.yes'))) throw new Error('patch 16: the Yes verdict needs its 8px --good edge');
-  if (!/border-left: 8px solid var\(--bad\)/.test(rule16('.verdict.no'))) throw new Error('patch 16: the No verdict needs its 8px --bad edge');
-  if (/background:\s*var\(--good\)/.test(rule16('.verdict.yes')) || /background:\s*var\(--bad\)/.test(rule16('.verdict.no'))) throw new Error('patch 16: the verdict must not fill with the solid verdict colour');
+  // P1c: the shared Plan card uses the outcome colour on the edge and keeps the card surface.
+  for (const tone of ['good', 'bad']) {
+    const rule = rule16(`.card.${tone} {`);
+    if (!rule.includes(`border-color: color-mix(in srgb, var(--${tone})`) || /\bbackground(?:-color)?:/.test(rule)) {
+      throw new Error(`patch 16: the ${tone} verdict card must tint its edge and keep the base card surface`);
+    }
+  }
+  if (!rule16('.card {').includes('background: linear-gradient(180deg, var(--surface-hi), var(--panel))')) {
+    throw new Error('patch 16: the verdict card must use the shared card surface');
+  }
   // P5: warnings carry a shape, not just a colour.
   if (!/\.warnbox::before \{[^}]*content: "⚠/.test(css16)) throw new Error('patch 16: warnboxes must carry the ⚠ shape');
   if (!/\.warnbox \{[^}]*border-left: 4px/.test(css16)) throw new Error('patch 16: the warnbox edge must be 4px');
@@ -5622,9 +5632,12 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
     current: { status: 'ON', since: L16(12, 9), createdAt: 2 }, tentative: [],
     loadCheck: { miles: 300, dwell: 60, dwellOff: false, leaveIn: 0, waitOff: false, answered: true },
   });
-  const t16 = txt16(out('16/load verdict names its plan'));
+  const yesVerdict = out('16/load verdict names its plan');
+  const t16 = txt16(yesVerdict);
   if (!/Yes, it’s legal/.test(t16) || !/using 10-hour breaks/.test(t16)) throw new Error('patch 16: a Yes must name the rest plan it stands on');
-  if (!/<div class="verdict-big"><svg[^>]*width="32"/.test(out('16/load verdict icon'))) throw new Error('patch 16: the verdict word must lead with its 32px ✓/✕ icon — the shape cue the colour-blind check relies on');
+  if (!/<section class="card verdict good"><h2>[^<]+<\/h2><div class="load-verdict"><div class="verdict-big"><div class="sign sign-go"><svg class="sign-shape" width="30"[^>]*><path class="sign-face"[^>]+><\/path><path class="sign-mark"[^>]+><\/path><\/svg><span class="sign-word">Yes, it’s legal<\/span>/.test(yesVerdict)) {
+    throw new Error('patch 16: the Yes verdict must show its go-sign shape and wording in the good-tone Plan card');
+  }
 
   // P1b's setting is on the Driving alerts card, in words.
   setState({ tab: 'settings', nowOverride: null });
@@ -7317,14 +7330,15 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
   need(errObj.includes('Clock 14') && !errObj.includes('Split Decision'), `importProblem(null) wording wrong: ${errObj}`);
   need(errSeg.includes('Clock 14') && !errSeg.includes('Split Decision'), `importProblem({}) wording wrong: ${errSeg}`);
 
-  // (d) LoadTab flow-head wraps the title inside the back button on both step head and verdict head
+  // (d) The load question and verdict share the Plan-tool header with a separate room title.
   {
+    const loadHead = /<div class="flow-head"><button class="back" aria-label="Back to Plan"><svg[^>]*>[\s\S]*?<\/svg> Plan<\/button><h1 class="screen-title">Can I take this load\?<\/h1><\/div>/;
     S.setState({ ...S.INITIAL_STATE, tab: 'load', planReturn: 'plan', loadCheck: { ...S.DEFAULT_LOADCHECK, answered: false }, disclaimerAcked: true, tzChosen: true });
     const stepHtml = pageOut(render(h(App, {})), 'page-tool');
-    need(/<div class="flow-head"><button class="back flow-back"[^>]*aria-label="Back to Plan"[^>]*>[\s\S]*?Can I take this load\?<\/b><\/button><\/div>/.test(stepHtml), 'LoadTab step flow-head must put title inside back button');
+    need(loadHead.test(stepHtml), 'LoadTab step must have a labelled Plan back key followed by the screen title');
     S.setState({ ...S.INITIAL_STATE, tab: 'load', planReturn: 'plan', loadCheck: { ...S.DEFAULT_LOADCHECK, answered: true }, disclaimerAcked: true, tzChosen: true });
     const verdictHtml = pageOut(render(h(App, {})), 'page-tool');
-    need(/<div class="flow-head"><button class="back flow-back"[^>]*aria-label="Back to Plan"[^>]*>[\s\S]*?Can I take this load\?<\/b><\/button><\/div>/.test(verdictHtml), 'LoadTab verdict flow-head must put title inside back button');
+    need(loadHead.test(verdictHtml), 'LoadTab verdict must have a labelled Plan back key followed by the screen title');
   }
 
   // (e) Missing-glyph fix: no CSS ::before U+2717/U+2713 on .checks, and no U+25B4/U+25BE triangles in app.tsx

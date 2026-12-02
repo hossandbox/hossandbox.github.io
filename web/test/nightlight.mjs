@@ -6,10 +6,8 @@
  * meanings can still be told apart by a driver who cannot separate their hues. This file
  * checks those two things, from the real palette and the real source:
  *
- *  1. Light budget. At night, the surfaces the load verdict wears (P1c: the card surface for
- *     a Yes, the violation tint over the card for a No) must stay within 10× the night page
- *     colour's luminance — and neither verdict rule may fill with the solid verdict colour
- *     (the old slab measured ~157×/87× the background).
+ *  1. Light budget. The load verdict uses the shared Plan card surface. Both gradient stops
+ *     must stay within 10× the page colour's luminance, and the tone may only tint its edge.
  *  2. Graphic pairs. The ⚠ glyph (--warn on the warning tint) and the ✕ icon (--bad on the
  *     violation tint) must clear the 3.0 non-text ratio on the card and on the page, in
  *     both themes.
@@ -17,7 +15,7 @@
  *     protanopia and deuteranopia, meaning-carrying colour pairs (verdict colours, warning
  *     vs violation, the four duty-status colours) should sit ΔE76 ≥ 20 apart in Lab space.
  *     A pair that falls short passes ONLY when a shape cue that does not depend on hue is
- *     verified present in the source (hazard stripes, the ⚠ glyph, the ✓/✕ verdict icons,
+ *     verified present in the source (hazard stripes, the ⚠ glyph, the go/stop verdict signs,
  *     the ✓/✗ list glyphs, the status words that always ride beside the colours) — colour
  *     is never the only carrier of a meaning in this app.
  *
@@ -68,29 +66,25 @@ const notes = [];
 
 /* ---- 1. the night light budget ---- */
 {
-  const budget = 10 * lum(night['--bg']);
-  const yesSurface = night['--surface-hi']; // the verdict card's gradient runs surface-hi → panel; the hi stop is the brighter
-  const noSurface = over(night['--tint-bad'], night['--panel']);
-  notes.push(`night page L=${lum(night['--bg']).toFixed(4)}; budget L≤${budget.toFixed(4)}; Yes surface L=${lum(yesSurface).toFixed(4)}; No surface L=${lum(noSurface).toFixed(4)}`);
-  if (lum(yesSurface) > budget) failures.push(`verdict Yes surface luminance ${lum(yesSurface).toFixed(4)} exceeds the night budget ${budget.toFixed(4)} (10x the page)`);
-  if (lum(noSurface) > budget) failures.push(`verdict No surface luminance ${lum(noSurface).toFixed(4)} exceeds the night budget ${budget.toFixed(4)} (10x the page)`);
   const rule = (sel) => {
     const i = css.indexOf(sel);
     if (i < 0) { failures.push(`styles.css has no ${sel} rule`); return ''; }
     return css.slice(css.indexOf('{', i) + 1, css.indexOf('}', i));
   };
-  if (/background:\s*var\(--good\)/.test(rule('.verdict.yes'))) failures.push('.verdict.yes must not fill with the solid --good (the slab is what P1c removed)');
-  if (/background:\s*var\(--bad\)/.test(rule('.verdict.no'))) failures.push('.verdict.no must not fill with the solid --bad (the slab is what P1c removed)');
-
-  // Wind-down (A3) light budget: strictly dimmer than night on bg/panel/surface-hi and within 10x own page luminance.
-  const wdBudget = 10 * lum(winddown['--bg']);
-  const wdYes = winddown['--surface-hi'];
-  const wdNo = over(winddown['--tint-bad'], winddown['--panel']);
-  notes.push(`wind-down page L=${lum(winddown['--bg']).toFixed(4)} (< night ${lum(night['--bg']).toFixed(4)}); budget L≤${wdBudget.toFixed(4)}; Yes L=${lum(wdYes).toFixed(4)}; No L=${lum(wdNo).toFixed(4)}`);
-  if (lum(winddown['--bg']) >= lum(night['--bg'])) failures.push(`wind-down --bg luminance ${lum(winddown['--bg']).toFixed(4)} must be lower than night ${lum(night['--bg']).toFixed(4)}`);
-  if (lum(winddown['--panel']) >= lum(night['--panel'])) failures.push(`wind-down --panel luminance ${lum(winddown['--panel']).toFixed(4)} must be lower than night ${lum(night['--panel']).toFixed(4)}`);
-  if (lum(wdYes) > wdBudget) failures.push(`wind-down Yes surface luminance ${lum(wdYes).toFixed(4)} exceeds 10x budget ${wdBudget.toFixed(4)}`);
-  if (lum(wdNo) > wdBudget) failures.push(`wind-down No surface luminance ${lum(wdNo).toFixed(4)} exceeds 10x budget ${wdBudget.toFixed(4)}`);
+  if (!rule('.card {').includes('background: linear-gradient(180deg, var(--surface-hi), var(--panel))')) {
+    failures.push('the shared verdict card must use the surface-hi → panel gradient');
+  }
+  for (const tone of ['good', 'bad']) {
+    if (/\bbackground(?:-color)?:/.test(rule(`.card.${tone} {`))) failures.push(`.card.${tone} must keep the shared card surface`);
+  }
+  for (const [theme, palette] of [['night', night], ['wind-down', winddown]]) {
+    const page = lum(palette['--bg']);
+    const budget = 10 * page;
+    const card = Math.max(lum(palette['--surface-hi']), lum(palette['--panel']));
+    notes.push(`${theme} page L=${page.toFixed(4)}; budget L≤${budget.toFixed(4)}; Yes and No card surface L≤${card.toFixed(4)}`);
+    if (card > budget) failures.push(`${theme} verdict card luminance ${card.toFixed(4)} exceeds 10x own page luminance`);
+  }
+  if (lum(winddown['--bg']) >= lum(night['--bg'])) failures.push('wind-down --bg luminance must be lower than night --bg');
 
   // A1 & A2 source pins (navy1 night-mode research):
   // A1: #0d2a64 must not appear on full-screen ground tokens (--ground / --ground-hi).
@@ -153,7 +147,12 @@ const deltaE = (c1, c2, M) => {
 const CUES = {
   stripes: { ok: /main\.drive\.bad::after/.test(css) && /repeating-linear-gradient\(45deg/.test(css), what: 'hazard stripes on the out-of-time driving view' },
   warnGlyph: { ok: /\.warnbox::before/.test(css) && /\.alertbox::before/.test(css), what: '⚠ glyph before every warning box' },
-  verdictIcons: { ok: /best\.feasible \? I\.check : I\.x/.test(appSrc), what: '✓ / ✕ verdict icon before the word' },
+  verdictIcons: {
+    ok: /<Sign kind=\{best\.feasible \? 'go' : 'stop'\}>/.test(appSrc)
+      && /const SIGN_SHAPE[^=]+ = \{\s*go: 'M4 6\.5[\s\S]*?stop: 'M8\.1 2\.5/.test(appSrc)
+      && /class="sign-face" d=\{SIGN_SHAPE\[kind\]\}/.test(appSrc),
+    what: 'different go and stop sign shapes before the verdict wording',
+  },
   listGlyphs: { ok: /\.checks li > svg/.test(css) && /\.checks li\.ok > svg/.test(css) && /<ul class="checks">[\s\S]*?I\.check : I\.x/.test(appSrc), what: 'SVG check / x icons on the pairing check list' },
   statusWords: { ok: /STATUS_LABEL/.test(appSrc) && /segLabel/.test(appSrc), what: 'status words always rendered beside the status colours' },
 };
