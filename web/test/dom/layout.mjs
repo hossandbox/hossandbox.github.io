@@ -35,6 +35,7 @@ import { readFileSync, writeFileSync, statSync, existsSync } from 'node:fs';
 import { join, normalize, extname, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { wrapDriverSeed, unlockSplashInBrowser } from './driver-test-seed.mjs';
+import { newPlainRules } from '../plain-rules-cases.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i < 0 ? d : process.argv[i + 1]; };
 const ROOT = resolve(arg('--root', 'dist')) + '/';
@@ -2420,20 +2421,39 @@ for (const [LW, LH] of [[844, 390], [1024, 768]]) {
     await page.getByRole('button', { name: 'Plain Rules', exact: true }).click();
     await rules.getByRole('heading', { name: 'Browse by situation' }).waitFor();
     ok('Plain Rules: opens in one tap from Now after an offline reload with Plan locked',
-      await rules.locator('.plain-rule').count() === 10
+      await rules.locator('.plain-rule').count() === 10 + newPlainRules.length
       && await rules.getByText('Plain-language guide, not legal advice. Your ELD and the official FMCSA rules govern.', { exact: true }).isVisible()
       && await rules.locator('[data-price-status="locked"]').count() === 0);
 
     const search = rules.getByRole('searchbox', { name: 'Search Plain Rules' });
     const titles = rules.locator('.plain-rule summary');
-    await search.fill('  BoBtaIL  ');
+    await search.fill('  UnLaDeN  ');
     ok('Plain Rules: a keyword absent from the title and body finds Personal conveyance',
-      (await titles.allTextContents()).join() === 'Personal conveyance');
+      (await titles.allTextContents()).join() === 'Personal conveyance'
+      && !/unladen/i.test(await rules.locator('.plain-rule').textContent() ?? ''));
     await search.fill('head start');
     const bodyMatch = (await titles.allTextContents()).join() === 'Personal conveyance';
     await search.fill('the three clocks');
     ok('Plain Rules: search matches body text and titles',
       bodyMatch && (await titles.allTextContents()).join() === 'The three clocks: 11, 14, and 70');
+
+    for (const { title, keyword } of newPlainRules) {
+      await search.fill(keyword);
+      const matches = await titles.allTextContents();
+      const found = matches.length === 1 && matches[0] === title;
+      ok(`Plain Rules: "${keyword}" finds only "${title}"`, found, matches.join(' | '));
+      if (found) await titles.click();
+      const entry = rules.locator('.plain-rule[open]');
+      const sections = ['Short answer', 'How it works', 'Watch out', 'The rule'];
+      const headings = (await entry.getByRole('heading').allTextContents()).slice(0, sections.length);
+      const text = await Promise.all(sections.map(async (section) => {
+        const paragraph = entry.locator(`h3:text-is("${section}") + p`);
+        return await paragraph.isVisible() ? (await paragraph.innerText()).trim() : '';
+      }));
+      ok(`Plain Rules: all sections of "${title}" are readable offline with Plan locked`,
+        found && headings.join('|') === sections.join('|') && text.every(Boolean)
+        && /^49 CFR §§? \d/.test(text[3]));
+    }
 
     await search.fill('split sleeper');
     await titles.getByText('Split sleeper: 8/2 and 7/3', { exact: true }).click();

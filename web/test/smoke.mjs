@@ -2,6 +2,7 @@
 import { render } from 'preact-render-to-string';
 import { readFile } from 'node:fs/promises';
 import { h } from 'preact';
+import { newPlainRules } from './plain-rules-cases.mjs';
 
 // minimal browser globals
 const mem = new Map();
@@ -7386,5 +7387,18 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
   if (bad.length) throw new Error(`geminifix2: ${bad.length} pin(s) red:\n  - ${bad.join('\n  - ')}`);
   S.setState({ tab: 'now', planReturn: 'plan', nowOverride: null, segments: [], tentative: [], current: null, nowCard: 'dial', nowCardAsked: false, drivingView: true, config: S.INITIAL_STATE.config });
   console.log('geminifix2 (setState storage-throw, sanitizeConfig dayStartMinute, Clock 14 import/export, flow-head back, SVG glyphs): OK');
+}
+// Plain Rules expansion: every expected entry has complete source copy and its search keyword.
+{
+  const { PLAIN_RULES } = await import('../src/plain-rules.ts');
+  for (const { id, title, keyword } of newPlainRules) {
+    const rule = PLAIN_RULES.find((entry) => entry.id === id);
+    if (rule?.title !== title || !rule.keywords.toLowerCase().includes(keyword)
+        || !rule.answer.trim() || !rule.how.length || !rule.how.every((paragraph) => paragraph.trim())
+        || !rule.watch.trim() || !/^49 CFR §§? \d/.test(rule.cite)) {
+      throw new Error(`Plain Rules: missing or incomplete entry ${id}`);
+    }
+    console.log(`plain rules (${id}): OK`);
+  }
 }
 console.log('OK');

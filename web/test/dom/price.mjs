@@ -360,6 +360,27 @@ await pin('P18. The load answer shortcuts admit changed answers through the same
  assert.equal(S.getState().loadCheck.leaveIn,0);
  assertLoadDistance(550);
 });
+await pin('P19. Reading and searching Plain Rules leaves a fresh Plan trial unstarted',async()=>{
+ await seed();
+ const entry = attr('data-plan-tool','plainrules').find(n => n.localName === 'button');
+ await click(entry);
+ assert.equal(attr('data-price-status','locked',room()).length,0);
+ assert.match(room().textContent,/Editing and certifying your ELD log/);
+ const search = attr('aria-label','Search Plain Rules',room())[0];
+ assert.ok(search,'reference search is available');
+ search.value = 'recertify';
+ dispatch(search,['input','Input']);
+ await sleep();
+ assert.match(room().textContent,/Editing and certifying your ELD log/);
+ assert.doesNotMatch(room().textContent,/Which cycle applies/);
+ assert.equal(attr('data-price-run','1',room()).length,0);
+ assert.equal(attr('data-price-result','1',room()).length,0);
+ assert.equal(status().runs,0);
+ assert.equal(status().firstRunAt,null);
+ S.reloadVaultFromStorage();
+ assert.equal(status().runs,0);
+ assert.equal(status().firstRunAt,null);
+});
 render(null,root);
 for(const [status,name,detail] of results)console.log(`${status} ${name}${detail?'\n  '+detail:''}`);
 const passed=results.filter(r=>r[0]==='PASS').length;console.log(`\n${passed}/${results.length} price pins passed.`);process.exit(passed===results.length?0:1);
