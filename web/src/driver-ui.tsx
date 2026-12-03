@@ -8,9 +8,17 @@ import {
 } from './drivers.ts';
 import { renameActiveDriver } from './store.ts';
 
-/** Verbatim non-ELD disclaimer shared by Startup Disclosure and Settings → About. */
-export const CLOCK14_DISCLAIMER_TEXT =
-  "Clock 14 — HOS What-If Planner. It is not an ELD, is not FMCSA-registered, and does not replace your record of duty status. Your official log and your carrier's ELD govern. Rules: 49 CFR 395.1(b)(1), (g), (o), 395.3; FMCSA HOS FAQ (Nov 2020). Property-carrying, US interstate drivers only — no passenger, Canada, Alaska or oilfield rules.";
+/** Verbatim First-Run Disclosure paragraphs (Section A, owner-approved). */
+export const CLOCK14_DISCLOSURE_PARAGRAPHS = [
+  'Clock 14 is a planning aid only. It is not an ELD, is not FMCSA-registered, and does not replace your official record of duty status (RODS). Clock 14 is not affiliated with, approved by, or endorsed by FMCSA, DOT, or any government agency.',
+  'Everything Clock 14 shows is a planning estimate — outputs are not guaranteed, and the app can be wrong. Screenshot or photo reads of an ELD and any numbers you type in can be wrong — always verify every number against your official ELD.',
+  "Your official log and your carrier's ELD are the official record and always govern. Where your carrier's policies are stricter than the federal rules, your carrier's stricter policies govern. You keep the full legal duty to comply with all hours-of-service rules; using Clock 14 does not transfer that duty.",
+  'Scope: US interstate property-carrying drivers under federal HOS rules only. Canada, Alaska, Hawaii, oilfield, and passenger-carrying rules are not covered, and state intrastate rules can differ. Clock 14 is not legal advice.',
+  'Full Terms of Use are in Settings → About.',
+] as const;
+
+/** Verbatim first-run disclosure text (joined for tests/imports). */
+export const CLOCK14_DISCLAIMER_TEXT = CLOCK14_DISCLOSURE_PARAGRAPHS.join('\n\n');
 
 /** Launch intro timing constants (introtrim/startup: 2.5s total; fade-to-navy completes at 2.5s). */
 export const INTRO_VIDEO_SRC = './intro-3s.mp4';
@@ -42,9 +50,72 @@ export function DisclosureModal({ onAccept, closing = false }: { onAccept: () =>
     >
       <div class="modal">
         <h2 id="disclaimer-title">Before you start</h2>
-        <p class="small">{CLOCK14_DISCLAIMER_TEXT}</p>
-        <button type="button" class="primary" onClick={onAccept}>Understood — don't show again</button>
+        {CLOCK14_DISCLOSURE_PARAGRAPHS.map((para, i) => (
+          <p key={i} class="small">{para}</p>
+        ))}
+        <button type="button" class="primary" onClick={onAccept}>Understood</button>
       </div>
+    </div>
+  );
+}
+
+/** Verbatim Full Terms of Use rendered inside Settings → About (Section B, owner-approved). */
+export function TermsOfUse() {
+  return (
+    <div class="terms-of-use small" data-terms-of-use="1">
+      <h3>Clock 14 — Terms of Use</h3>
+      <p><b>Effective Date:</b> [Insert Release Date]</p>
+      <p>By accessing or using Clock 14, you agree to these Terms of Use. If you do not agree to these Terms of Use, do not use Clock 14.</p>
+
+      <h4>1. Planning Aid Only; Official ELD Governs; No Government Affiliation; Not Legal Advice</h4>
+      <p>Clock 14 is a planning aid only. It is not an ELD, is not FMCSA-registered, and does not replace your official record of duty status (RODS). Clock 14 is not affiliated with, approved by, or endorsed by FMCSA, DOT, or any government agency.</p>
+      <p>Your official log and your carrier's ELD are the official record and always govern. Where your carrier's policies are stricter than the federal rules, your carrier's stricter policies govern.</p>
+      <p>Clock 14 is not legal advice. All clocks, projections, rule summaries, exception checks, and worksheets in Clock 14 are provided solely for general informational and personal planning purposes. Using Clock 14 does not create an attorney-client, fiduciary, or compliance-advisory relationship. For legal or compliance questions, consult a qualified transportation attorney or your motor carrier's safety and compliance department.</p>
+
+      <h4>2. Scope and Regulatory Basis</h4>
+      <p>Scope: US interstate property-carrying drivers under federal HOS rules only. Canada, Alaska, Hawaii, oilfield, and passenger-carrying rules are not covered, and state intrastate rules can differ.</p>
+      <p>Specifically, Clock 14 does not cover Canadian federal or provincial hours-of-service regulations (SOR/2005-313), Alaska hours-of-service rules (49 CFR § 395.1(h)), Hawaii hours-of-service rules (49 CFR § 395.1(i)), oilfield operations exceptions (49 CFR § 395.1(d)), passenger-carrying vehicle rules (49 CFR § 395.5), or state intrastate hours-of-service rules. Selecting an Alaska, Hawaii, or Canadian home-terminal time zone in Settings adjusts only your 24-hour carrier-day boundary and does not apply Alaska, Hawaii, or Canadian hours-of-service rules.</p>
+      <p>Clock 14's calculations and reference materials are based on U.S. federal property-carrying hours-of-service regulations in <b>49 CFR Part 395</b>, including:</p>
+      <ul>
+        <li><b>49 CFR § 395.1(b)(1)</b> (adverse driving conditions);</li>
+        <li><b>49 CFR § 395.1(e)</b> (short-haul operations, including <code>(e)(1)</code> and <code>(e)(2)</code>);</li>
+        <li><b>49 CFR § 395.1(g)</b> (sleeper berth and split-sleeper provisions);</li>
+        <li><b>49 CFR § 395.1(k)</b> and <b>§ 395.1(n)</b> (agricultural operations and utility service vehicle reference entries);</li>
+        <li><b>49 CFR § 395.1(o)</b> (16-hour property-carrying short-haul exception);</li>
+        <li><b>49 CFR § 395.2</b> (definitions);</li>
+        <li><b>49 CFR § 395.3</b> (maximum driving time, 10-hour rest, 30-minute break and short-haul break exemption, 60-hour/7-day and 70-hour/8-day cycles, and 34-hour restart);</li>
+        <li><b>49 CFR § 395.8</b>, <b>§§ 395.22–395.34</b> (records of duty status, ELD special driving categories under <b>§ 395.28</b>, log edits and certification under <b>§§ 395.30</b> and <b>395.32</b>, and ELD malfunctions under <b>§ 395.34</b>), and <b>Part 395, Subpart B, Appendix A</b>; and</li>
+        <li>related federal reference provisions in <b>49 CFR §§ 390.5, 393.76, and 397.5</b>.</li>
+      </ul>
+      <p>Certain planning tools and reference entries also reflect published FMCSA regulatory guidance and FAQs, including <b>FMCSA HOS FAQ 11</b> (qualifying rest breaks for adverse driving), <b>FMCSA HOS FAQ 22</b> (split-sleeper pairing of a 10-hour-or-longer rest containing at least 7 consecutive hours in the sleeper berth), FMCSA Personal Conveyance guidance (83 FR 26377), FMCSA Yard Move guidance, FMCSA Off-Duty Time guidance (78 FR 41852), FMCSA Agricultural guidance (83 FR 26374), and FMCSA ELD guidance (edits, malfunctions, and pre-2000 engine model year). FMCSA guidance and FAQs are non-binding agency interpretations, do not have the force and effect of law, and may be modified, superseded, or rescinded at any time. Regulations, guidance, waivers, emergency declarations, and enforcement interpretations change; the official text of 49 CFR Part 395 and current FMCSA issuances always control over any calculation or summary in Clock 14.</p>
+
+      <h4>3. Planning Estimates, Inputs, Verification, and Driver Responsibility</h4>
+      <p>Everything Clock 14 shows is a planning estimate — outputs are not guaranteed, and the app can be wrong. Screenshot or photo reads of an ELD and any numbers you type in can be wrong — always verify every number against your official ELD. You keep the full legal duty to comply with all hours-of-service rules; using Clock 14 does not transfer that duty.</p>
+      <p>Clock 14's outputs depend on the accuracy and completeness of the duty-status logs, timestamps, home-terminal time zone, cycle selection, exception toggles, and screenshot or photo captures you supply, as well as software modeling assumptions. Automated text recognition of ELD screenshots or photos can misread digits, labels, duty statuses, or time zones. You are solely responsible for checking all inputs and outputs against your official ELD, your carrier's rules, and applicable law before driving or accepting, scheduling, or declining a load.</p>
+      <p><b>Safe Operation:</b> Never view, tap, type into, or take photos with Clock 14 while driving or operating a commercial motor vehicle. Use Clock 14 only while safely and legally parked.</p>
+
+      <h4>4. Assumption of Risk</h4>
+      <p>You expressly assume all risk arising from your use of, or reliance on, Clock 14. You acknowledge that relying on any clock, estimate, load check, split-sleeper plan, exception check, rule summary, alert, or worksheet produced by Clock 14 could result in an hours-of-service violation, roadside citation, fine, civil penalty, out-of-service order, CSA/SMS score impact, carrier discipline, employment consequence, missed appointment, delayed load, lost revenue, crash, bodily injury, or property damage, and you accept sole responsibility for those risks.</p>
+
+      <h4>5. Disclaimer of Warranties</h4>
+      <p>CLOCK 14 AND ALL CALCULATIONS, ESTIMATES, RULE SUMMARIES, TOOLS, ALERTS, AND OTHER CONTENT ARE PROVIDED "AS IS" AND "AS AVAILABLE," WITH ALL FAULTS AND WITHOUT WARRANTY OF ANY KIND. TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE PUBLISHER OF CLOCK 14 AND ITS DEVELOPERS, LICENSORS, AND AFFILIATES DISCLAIM ALL WARRANTIES, WHETHER EXPRESS, IMPLIED, OR STATUTORY, INCLUDING IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, NON-INFRINGEMENT, ACCURACY, COMPLETENESS, AND QUIET ENJOYMENT. WE DO NOT WARRANT THAT CLOCK 14 WILL BE ERROR-FREE, UNINTERRUPTED, UP TO DATE WITH REGULATORY OR GUIDANCE CHANGES, COMPATIBLE WITH ANY ELD OR DEVICE, OR FREE OF DEFECTS; OUTPUTS ARE NOT GUARANTEED AND THE APP CAN BE WRONG.</p>
+
+      <h4>6. Limitation of Liability</h4>
+      <p>TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT WILL THE PUBLISHER OF CLOCK 14 OR ITS DEVELOPERS, LICENSORS, OR AFFILIATES BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY, OR PUNITIVE DAMAGES, OR FOR ANY FINES, CITATIONS, CIVIL PENALTIES, OUT-OF-SERVICE ORDERS OR DELAYS, CSA OR SMS IMPACTS, CARRIER DISCIPLINE, LOST PROFITS, LOST LOADS, LOST WAGES, BUSINESS INTERRUPTION, PERSONAL INJURY, PROPERTY DAMAGE, OR LOSS OF DATA ARISING OUT OF OR RELATED TO YOUR USE OF OR INABILITY TO USE CLOCK 14, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES AND REGARDLESS OF THE THEORY OF LIABILITY (CONTRACT, TORT, NEGLIGENCE, STRICT LIABILITY, OR OTHERWISE).</p>
+      <p>TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE TOTAL AGGREGATE LIABILITY OF THE PUBLISHER OF CLOCK 14 AND ITS DEVELOPERS, LICENSORS, AND AFFILIATES FOR ALL CLAIMS ARISING OUT OF OR RELATED TO CLOCK 14 OR THESE TERMS WILL NOT EXCEED THE GREATER OF (A) THE AMOUNT YOU ACTUALLY PAID TO USE CLOCK 14 IN THE TWELVE (12) MONTHS IMMEDIATELY PRECEDING THE EVENT GIVING RISE TO THE CLAIM, OR (B) TEN U.S. DOLLARS ($10.00).</p>
+      <p>Some jurisdictions do not allow the exclusion of certain warranties or the exclusion or limitation of incidental or consequential damages. In those jurisdictions, the disclaimers and limitations in Sections 5 and 6 apply to the maximum extent permitted by applicable law.</p>
+
+      <h4>7. Indemnification</h4>
+      <p>You agree to indemnify, defend, and hold harmless the publisher of Clock 14 and its developers, licensors, officers, agents, and affiliates from and against any and all third-party claims, demands, regulatory actions, fines, penalties, liabilities, damages, losses, and expenses (including reasonable attorneys' fees) arising out of or related to: (a) your operation of any commercial motor vehicle; (b) your compliance or failure to comply with any federal, state, provincial, local, or carrier hours-of-service or safety rule; (c) your reliance on unverified estimates, manual inputs, or ELD screenshot or photo reads; (d) your breach of these Terms of Use or violation of applicable law; or (e) any dispute with your motor carrier, broker, shipper, receiver, or insurer.</p>
+
+      <h4>8. Local Storage and No Record Retention</h4>
+      <p>Clock 14 stores your planning logs and settings locally on your device and processes ELD screenshots or photos on your device. Clock 14 is not a record-retention or compliance-archiving system and does not maintain records required under 49 CFR § 395.8 or § 395.22. You are solely responsible for preserving official records through your ELD or motor carrier and for backing up or erasing local data stored on your device.</p>
+
+      <h4>9. Changes to Clock 14 and These Terms</h4>
+      <p>We may update, modify, suspend, or discontinue any feature of Clock 14, and we may revise these Terms of Use, at any time. Updated Terms of Use take effect when posted in Clock 14 (Settings → About) with a revised effective date. Your continued use of Clock 14 after updated Terms take effect constitutes your acceptance of the revised Terms. If you do not agree to the revised Terms, stop using Clock 14.</p>
+
+      <h4>10. Governing Law, Severability, and Entire Agreement</h4>
+      <p>These Terms of Use and any dispute arising out of or related to Clock 14 are governed by the laws of the State of [Insert Publisher's Governing State Before Release] and applicable U.S. federal law, without regard to conflict-of-laws principles. If any provision of these Terms is held invalid or unenforceable, that provision will be enforced to the maximum extent permitted and the remaining provisions will remain in full force and effect. Any failure to enforce a provision of these Terms is not a waiver of that provision. Together with the First-Run Disclosure, these Terms of Use constitute the entire agreement between you and the publisher regarding your use of Clock 14.</p>
     </div>
   );
 }

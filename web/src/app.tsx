@@ -24,10 +24,10 @@ class TabBoundary extends Component<{ tab: string; children: ComponentChildren }
   }
 }
 import {
-  evaluate, driveAgainAt, pruneHistory, planTripAll, carrierDayStart, nextCarrierDayStart, dayLabel, TRIP_STRATEGIES, safeHaven, normalize, restPeriods, LIMITS, type TripStrategy, type Segment, type DutyStatus, type FullEvaluation, type Violation, type TripPlan, type TripInput, type RestPeriod,
+  driveAgainAt, pruneHistory, planTripAll, carrierDayStart, nextCarrierDayStart, dayLabel, TRIP_STRATEGIES, safeHaven, normalize, restPeriods, LIMITS, type TripStrategy, type Segment, type DutyStatus, type FullEvaluation, type Violation, type TripPlan, type TripInput, type RestPeriod,
 } from '../../engine/src/index.ts';
 import {
-  useStore, setState, useNow, allSegments, loggedSegments, toInput, fromInput, clock, clockFull, dur, hrs, STATUS_LABEL, STATUS_COLOR, segLabel as storeSegLabel, BREAK_NOTE, exportState, applySegmentEdit, adjustCurrentStart, absorbCurrentStart, placeEntry, dropCurrentPatch, type Absorbed, statusBeingLeft, readMinutesAgo, type AdjustStartProblem, sanitizeBreaks, breakNote, noteFits, MAX_BREAKS, type BreakPreset, isValidTimeZone, listedZone, zoneLabel, zoneShort, zonePair, screenTheme, TIME_ZONES, deviceTz, applyImportedState, draftResets, applyTheme, effectiveTheme, devicePrefersDark, chooseTheme, historyBasis, historyDays, cycleBasis, applyDayPatch, dayPatchOverflow, stamp, meaningfulGaps, statusTap, dayClosePatch, reopenDayPatch, dayCloseFor, dayCloseToday, currentRunStart, joinDisplayRows, applyEldSeed, synthesizeEldSeed, splitEstimateActive, cycleParamsOf, type EldClocks, readEldEntry, driftCheck, planDriftFill, compareDayTotals, loggedDayTotals, DRIFT_NOTE, type DriftComparison, type DriftFillPlan, type DriftDayWindow, type DayTotalsComparison, type DayTotalDiff, ELD_SEED_NOTE, latestLegalDeparture, smallestRestFix, whyLever, DEFAULT_TRIP, DEFAULT_SPLIT, DEFAULT_LOADCHECK, DEFAULT_WEEK_LOAD, DEFAULT_WEEK_PLAN, WEEK_MAX_LOADS, sanitizeWeekPlan, type State, type TripDraft, type SplitDraft, type LoadCheckDraft, type WeekPlanDraft, type WeekLoadDraft, type WeekHomeTarget, type Theme, nowMin, importProblem, INITIAL_STATE, getState, dateable, sanitizeDayCloses, sanitizeConfig, SIM_KEY,
+  useStore, setState, useNow, allSegments, loggedSegments, evaluateLive, isCurrentShiftExtendedPast14, isCurrentShiftShortHaulExempt, toInput, fromInput, clock, clockFull, dur, hrs, STATUS_LABEL, STATUS_COLOR, segLabel as storeSegLabel, BREAK_NOTE, exportState, applySegmentEdit, adjustCurrentStart, absorbCurrentStart, placeEntry, dropCurrentPatch, type Absorbed, statusBeingLeft, readMinutesAgo, type AdjustStartProblem, sanitizeBreaks, breakNote, noteFits, MAX_BREAKS, type BreakPreset, isValidTimeZone, listedZone, zoneLabel, zoneShort, zonePair, screenTheme, TIME_ZONES, deviceTz, applyImportedState, draftResets, applyTheme, effectiveTheme, devicePrefersDark, chooseTheme, historyBasis, historyDays, cycleBasis, applyDayPatch, dayPatchOverflow, stamp, meaningfulGaps, statusTap, dayClosePatch, reopenDayPatch, dayCloseFor, dayCloseToday, currentRunStart, joinDisplayRows, applyEldSeed, synthesizeEldSeed, splitEstimateActive, cycleParamsOf, type EldClocks, readEldEntry, driftCheck, planDriftFill, compareDayTotals, loggedDayTotals, DRIFT_NOTE, type DriftComparison, type DriftFillPlan, type DriftDayWindow, type DayTotalsComparison, type DayTotalDiff, ELD_SEED_NOTE, latestLegalDeparture, smallestRestFix, whyLever, DEFAULT_TRIP, DEFAULT_SPLIT, DEFAULT_LOADCHECK, DEFAULT_WEEK_LOAD, DEFAULT_WEEK_PLAN, WEEK_MAX_LOADS, sanitizeWeekPlan, type State, type TripDraft, type SplitDraft, type LoadCheckDraft, type WeekPlanDraft, type WeekLoadDraft, type WeekHomeTarget, type Theme, nowMin, importProblem, INITIAL_STATE, getState, dateable, sanitizeDayCloses, sanitizeConfig, SIM_KEY,
   useActiveDriver, getActiveDriverName, registerSessionHooks, setIntroBypassForTest, setDriverGateBypassForTest, isIntroBypassedForTest, reloadVaultFromStorage, syncActiveUndoRaw,
   getIosInstallNoteDismissed, dismissIosInstallNote,
   parseOdometerInput, calibratedMphFromOdometer, recordOdometerPair,
@@ -35,7 +35,7 @@ import {
 } from './store.ts';
 import { driverFileSlug, driverInitials } from './drivers.ts';
 import {
-  LaunchIntro, DriverSettingsCard, DisclosureModal, CLOCK14_DISCLAIMER_TEXT,
+  LaunchIntro, DriverSettingsCard, DisclosureModal, TermsOfUse,
   FirstRunWalkthrough, buildSampleShift, WALKTHROUGH_STEPS,
   INTRO_VIDEO_SRC, INTRO_DURATION_MS, INTRO_FADE_IN_MS, INTRO_FADE_OUT_MS, INTRO_FADE_OUT_START_MS, INTRO_HARD_TIMEOUT_MS,
 } from './driver-ui.tsx';
@@ -281,6 +281,9 @@ function CardSwitchSlot() { return <>{useContext(CardSwitchCtx)}</>; }
  * zone makes Intl.DateTimeFormat throw inside the engine, which would blank every tab behind the
  * error boundary (consumer-review-3 follow-up).
  */
+const isNonLower48Zone = (z: string): boolean =>
+  /^(America\/(Anchorage|Juneau|Nome|Sitka|Yakutat|Metlakatla|Adak|Toronto|Winnipeg|Edmonton|Vancouver|Halifax|St_Johns|Regina|Montreal|Moncton|Whitehorse|Yellowknife|Iqaluit)|Pacific\/Honolulu|Canada\/)/.test(z);
+
 function TimeZoneField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const [text, setText] = useState(value);
   const [bad, setBad] = useState(false);
@@ -301,6 +304,9 @@ function TimeZoneField({ value, onChange }: { value: string; onChange: (v: strin
             as the option label, so the list can be scanned by "Central", not by path (patch 7). */}
         <datalist id="tz-list">{TIME_ZONES.map((z) => <option key={z} value={z} label={zoneLabel(z)} />)}</datalist>
       </label>
+      {!bad && isNonLower48Zone(value) && (
+        <p class="muted small" data-tz-scope-note="1">Time zone sets your carrier day only — Clock 14 still applies US lower-48 interstate rules, not Canada, Alaska, or Hawaii HOS.</p>
+      )}
       {bad && (shortName(text)
         ? <div class="warnbox small">"{text.trim()}" is an old short name, so the setting is unchanged: some of these never switch to daylight saving time. Pick your terminal's city from the list — for example <b>America/New_York</b>.</div>
         : <div class="warnbox small">"{text}" isn't a time-zone name, so the setting is unchanged. Start typing a city and pick from the list — for example <b>America/Chicago</b>.</div>)}
@@ -593,7 +599,7 @@ function InlineClockOverride({
   const [err, setErr] = useState<string | null>(null);
   const cyc = cycleParamsOf(s.config);
   const liveEv = useMemo(
-    () => evaluate(loggedSegments(s, now), { asOf: now, config: safeRulesConfig(s.config) }),
+    () => evaluateLive(loggedSegments(s, now), { asOf: now, config: safeRulesConfig(s.config) }),
     [s.segments, s.current, s.config, now],
   );
   const defaultClocks = (): EldClocks => ({
@@ -1279,7 +1285,7 @@ export function tapStatus(st: DutyStatus, note?: string, minutesAgo = 0): boolea
     if (st === 'D') {
       try {
         const post = getState();
-        const ev2 = evaluate(allSegments(post, now), { asOf: now, config: safeRulesConfig(post.config) });
+        const ev2 = evaluateLive(allSegments(post, now), { asOf: now, config: safeRulesConfig(post.config) });
         speakAloud(statusSpeech('D', at, ev2.driveNow, ev2.mustStopBy));
       } catch { speakAloud(statusSpeech('D', at)); }
     } else {
@@ -1546,8 +1552,8 @@ export function consequenceLines(before: State, after: State, now: number): Cons
   }
   let evB: FullEvaluation, evA: FullEvaluation;
   try {
-    evB = evaluate(allSegments(before, now), { asOf: now, config: safeRulesConfig(before.config) });
-    evA = evaluate(allSegments(after, now), { asOf: now, config: safeRulesConfig(after.config) });
+    evB = evaluateLive(allSegments(before, now), { asOf: now, config: safeRulesConfig(before.config) });
+    evA = evaluateLive(allSegments(after, now), { asOf: now, config: safeRulesConfig(after.config) });
   } catch { return out; }
   const same = (v: Violation, w: Violation) => v.kind === w.kind && v.start < w.end + 1 && w.start < v.end + 1;
   for (const v of evA.violations) {
@@ -1591,10 +1597,19 @@ function KnockOn({ rows, effects }: { rows: string[]; effects: Consequence[] }) 
 // storing it orphaned the flag a minute later (bug report C3). exceptionKey is stable for the shift.
 function toggleException(ev: FullEvaluation, key: 'adverseShifts' | 'sixteenHourShifts') {
   setState((cur) => {
+    const otherKey = key === 'adverseShifts' ? 'sixteenHourShifts' : 'adverseShifts';
     const list = new Set(cur.config[key] ?? []);
+    const otherList = new Set(cur.config[otherKey] ?? []);
     const matched = key === 'adverseShifts' ? ev.shift.exceptionKeys.adverse : ev.shift.exceptionKeys.sixteen;
-    if (matched !== null) list.delete(matched); else list.add(ev.shift.exceptionKey);
-    return { config: { ...cur.config, [key]: [...list] } };
+    const otherMatched = key === 'adverseShifts' ? ev.shift.exceptionKeys.sixteen : ev.shift.exceptionKeys.adverse;
+    if (matched !== null) {
+      list.delete(matched);
+    } else {
+      list.add(ev.shift.exceptionKey);
+      // F-01: Adverse Driving (§395.1(b)(1)) and 16-Hour Big Day (§395.1(o)) never stack past 16h.
+      if (otherMatched !== null) otherList.delete(otherMatched);
+    }
+    return { config: { ...cur.config, [key]: [...list], [otherKey]: [...otherList] } };
   });
 }
 
@@ -1633,7 +1648,8 @@ function useDriveAgain(s: State, now: number, ev: FullEvaluation | null): DriveA
     // History older than the cycle window cannot change the answer (the same cut the Trip planner uses,
     // checked against the unpruned answer on 60 long records); it more than halves the cost.
     const cfg = safeRulesConfig(s.config);
-    const segs = pruneHistory(allSegments(s, t), t, cfg), opts = { asOf: t, config: cfg };
+    const againCfg = ev && cfg.shortHaul && !isCurrentShiftShortHaulExempt(ev) ? { ...cfg, shortHaul: false } : cfg;
+    const segs = pruneHistory(allSegments(s, t), t, againCfg), opts = { asOf: t, config: againCfg };
     return {
       off: driveAgainAt(segs, opts, status === 'SB' ? 'SB' : 'OFF'),
       sb: resting ? null : driveAgainAt(segs, opts, 'SB'),
@@ -2504,10 +2520,11 @@ export function previewEval(s: State, now: number, t: number, cont: PreviewCont)
   const status: DutyStatus = cont === 'drive' ? 'D' : cur?.status ?? 'OFF';
   const note = cont === 'stay' && cur?.note ? { note: cur.note } : {};
   const record = allSegments(s, now);
-  const ev = evaluate([...record, { status, start: now, end: t, tentative: true, ...note }], { asOf: t, config: cfg });
+  const ev = evaluateLive([...record, { status, start: now, end: t, tentative: true, ...note }], { asOf: t, config: cfg });
   let again: PreviewResult['again'] = null;
   if (ev.driveNow <= 0) {
-    const segs = pruneHistory([...record, { status, start: now, end: t, ...note }], t, cfg), opts = { asOf: t, config: cfg };
+    const againCfg = cfg.shortHaul && !isCurrentShiftShortHaulExempt(ev) ? { ...cfg, shortHaul: false } : cfg;
+    const segs = pruneHistory([...record, { status, start: now, end: t, ...note }], t, againCfg), opts = { asOf: t, config: againCfg };
     again = { off: driveAgainAt(segs, opts, 'OFF'), sb: driveAgainAt(segs, opts, 'SB') };
   }
   return { at: t, cont, status, ev, violations: ev.violations.filter((v) => v.start >= now).sort((a, b) => a.start - b.start), again };
@@ -3210,10 +3227,11 @@ function DrivingView({ s, now, ev, again, onDetails, enter = false }: { s: State
  * adjustment prints "6h 20m → 6h 00m" instead of only "came out lower than you typed").
  */
 export function eldActualClocks(clocks: EldClocks, evAfter: FullEvaluation, shortHaul: boolean): EldClocks {
+  const breakExempt = shortHaul && !isCurrentShiftExtendedPast14(evAfter);
   return {
     driveLeft: evAfter.shift.driveRemaining,
     windowLeft: evAfter.shift.windowRemaining,
-    breakDueIn: !shortHaul && Number.isFinite(evAfter.shift.breakRemaining)
+    breakDueIn: !breakExempt && Number.isFinite(evAfter.shift.breakRemaining)
       ? evAfter.shift.breakRemaining
       : Math.min(LIMITS.BREAK_AFTER, Math.max(0, Math.round(clocks.breakDueIn))),
     cycleLeft: evAfter.cycle.remaining,
@@ -3388,7 +3406,7 @@ function QuickStartSheet({ s, now, mode, closing = false }: { s: State; now: num
     // "6h 20m → 6h 00m", and hold off on forcing Off Duty — the result screen asks for the
     // driver's real status with the four status buttons.
     const seeded: State = { ...cur, ...patch, current: null };
-    const evAfter = evaluate(allSegments(seeded, now), { asOf: now, config: safeRulesConfig(cur.config) });
+    const evAfter = evaluateLive(allSegments(seeded, now), { asOf: now, config: safeRulesConfig(cur.config) });
     const actual = eldActualClocks(clocks, evAfter, cur.config.shortHaul);
     // B1 (receptionfix2): wrap every reseed over a non-empty log in undoable(...) so Undo restores all prior rows.
     if (cur.segments.length > 0) {
@@ -3465,7 +3483,7 @@ function QuickStartSheet({ s, now, mode, closing = false }: { s: State; now: num
         if (st === 'D') {
           try {
             const post = getState();
-            const ev2 = evaluate(allSegments(post, at), { asOf: at, config: safeRulesConfig(post.config) });
+            const ev2 = evaluateLive(allSegments(post, at), { asOf: at, config: safeRulesConfig(post.config) });
             speakAloud(statusSpeech('D', at, ev2.driveNow, ev2.mustStopBy));
           } catch { speakAloud(statusSpeech('D', at)); }
         } else {
@@ -4200,7 +4218,7 @@ function WhySheet({ s, now, ev, closing = false }: { s: State; now: number; ev: 
     ...(Number.isFinite(sh.breakRemaining) ? [{ key: 'BREAK_30', name: '30-minute break', left: sh.breakRemaining, timeLabel: 'latest start', cite: '49 CFR 395.3(a)(3)(ii)',
       text: `Stop for 30 minutes in a row before your driving adds up to 8 hours. Take it any time before then: off duty, sleeper, or on duty without driving (fueling, an inspection) all count. ${sh.driveSinceBreak > 0 ? `You have driven ${dur(sh.driveSinceBreak)} since your last one.` : 'Your last stop counted, so the 8 hours start when you next drive.'}` }] : []),
     { key: 'WINDOW_14', name: `${sh.limits.window / 60}-hour window`, left: sh.windowRemaining, cite: `49 CFR 395.3(a)(2)${adv ? ' · adverse §395.1(b)(1)' : ''}${six ? ' · 16-hour day §395.1(o)' : ''}`,
-      text: `No driving once ${sh.limits.window / 60} hours have passed since your shift started — breaks don't stop it${split ? ', except a qualifying sleeper split' : ''}.` },
+      text: `No driving once ${sh.limits.window / 60} hours have passed ${pair ? `since ${clock(sh.anchor)} (end of your first paired rest)` : 'since your shift started'} — regular breaks don't stop it${split ? ', only a qualifying sleeper split' : ''}.` },
     { key: 'CYCLE', name: `${ev.cycle.limit / 60}-hour / ${ev.cycle.windowDays}-day cycle`, left: ev.cycle.remaining, cite: `49 CFR 395.3(b)(${ev.cycle.windowDays === 7 ? '1' : '2'})`,
       text: `${dur(ev.cycle.remaining)} left in this ${ev.cycle.windowDays}-day period.` },
   ];
@@ -4230,7 +4248,7 @@ function WhySheet({ s, now, ev, closing = false }: { s: State; now: number; ev: 
       ))}</ul>
       {lever?.kind === 'rest' && <p class="trust"><b>What changes it:</b> +{dur(lever.minutes)} {lever.status === 'SB' ? 'in the sleeper' : 'off duty'} → you can drive until {clockFull(lever.stopBy)}.</p>}
       {lever?.kind === 'recap' && <p class="trust"><b>What changes it:</b> your next cycle hours come back {clockFull(lever.at)} — +{dur(lever.dropsOff)} drops off, {dur(lever.available)} available.</p>}
-      <p class="muted small">Rules: 49 CFR 395.3. Your ELD is your official record.</p>
+      <p class="muted small">Rules: 49 CFR Part 395. Your ELD is your official record.</p>
       <button class="primary wide" data-first onClick={() => openSheet(null)}>Got it</button>
     </Sheet>
   );
@@ -4243,8 +4261,13 @@ function ExceptionsSheet({ ev, closing = false }: { ev: FullEvaluation; closing?
     <Sheet title="Exceptions this shift" closing={closing}>
       <label class="check"><input type="checkbox" data-first checked={adverseOn} onChange={() => toggleException(ev, 'adverseShifts')} /> Adverse driving conditions — +2h driving and window (§395.1(b)(1))</label>
       <label class="check"><input type="checkbox" checked={sixteenOn} onChange={() => toggleException(ev, 'sixteenHourShifts')} /> 16-hour short-haul day — window to 16h, driving stays 11 (§395.1(o))</label>
+      {adverseOn && sixteenOn && (
+        <p class="small warnbox" data-exceptions-stack-warn="1">
+          Adverse Driving and the 16-hour Big Day do NOT stack past 16 hours — no carrier can authorize an 18-hour window (49 CFR §395.1(b)(1), §395.1(o)). Turn off one exception so your clocks stay capped at 16h.
+        </p>
+      )}
       {ev.shift.notes.map((n, i) => <p key={i} class={`small ${n.startsWith('⚠') ? 'warnbox' : 'muted'}`}>{n}</p>)}
-      <p class="muted small">Adverse conditions must have been unknown when you were dispatched — snow that was forecast doesn't count. The 16-hour day requires returning to and being released at your normal work reporting location.</p>
+      <p class="muted small">Adverse conditions must be unknown before starting your duty day, before driving after qualifying rest, and before dispatch — forecasted snow doesn't count, and use only the time you need. The 16-hour day requires 10h off before starting, 5 prior home-terminal releases, release within 16h, once per 7 days. Never stack past 16h — no carrier can authorize an 18-hour window.</p>
       <button class="primary wide" onClick={() => openSheet(null)}>Done</button>
     </Sheet>
   );
@@ -5254,8 +5277,8 @@ export function commitDraft(k: SheetKind, d: Draft, now: number): string | null 
 
 /** The special categories a driver logs from the Log as well as from Now (driver report 2026-10-13). */
 const SUB_HINT: Record<'PC' | 'YM', string> = {
-  PC: 'Personal conveyance is off duty: personal use of the truck, never to move a load forward or for the carrier’s business (FMCSA guidance, 2018). Your carrier can restrict or forbid it.',
-  YM: 'A yard move is on duty, not driving: it uses your 14-hour window and your week, but not your 11 hours of driving.',
+  PC: 'Personal conveyance is off duty: you must be relieved of work, using the truck strictly for personal use, never for carrier business (FMCSA guidance, 2018). Carrier policy can restrict or forbid it.',
+  YM: 'A yard move is on duty, not driving, inside a restricted yard off public roads (FMCSA guidance; carrier ELD enablement required under §395.28). Uses your 14-hour window and cycle, not your 11.',
 };
 type WhatOpt = { status: DutyStatus; note?: 'PC' | 'YM'; title: string; sub: string };
 // D5 (audit): the same four, in the dock's order and under the dock's names, everywhere.
@@ -5285,7 +5308,7 @@ export function breakHint(minutes: number, status: 'OFF' | 'ON', cycleHours: num
     : 'Long enough for the 30-minute break rule: 30 minutes in a row without driving.'];
   out.push(status === 'ON'
     ? `Logged on duty: it still counts toward the 30-minute break, but it uses ${dur(minutes)} of your ${cycleHours}-hour week.`
-    : 'Off duty means relieved of all work and free to do as you choose (FMCSA guidance). Whether a break is paid is not part of that test.');
+    : 'Off duty means relieved of all duty and responsibility for the truck and load, and free to use the time as you choose (FMCSA guidance) — a paid break can still be off duty.');
   return out;
 }
 
@@ -6448,8 +6471,8 @@ export function splitScenario(s: State, now: number, ev: FullEvaluation) {
 
   // Evaluate at the instant Break 2 ends — every result card on this screen describes that
   // moment. Using endB2 + 1 put "stop by" a minute past the stated evaluation time (consumer-review-1).
-  const after = evaluate([...base, ...plan], { asOf: endB2, config: safeRulesConfig(s.config) });
-  const atDriveEnd = evaluate([...base, ...plan.filter((r) => r.note !== 'Break 2')], { asOf: endDrive, config: safeRulesConfig(s.config) });
+  const after = evaluateLive([...base, ...plan], { asOf: endB2, config: safeRulesConfig(s.config) });
+  const atDriveEnd = evaluateLive([...base, ...plan.filter((r) => r.note !== 'Break 2')], { asOf: endDrive, config: safeRulesConfig(s.config) });
   const paired = after.shift.chain.length >= 2 && after.shift.chain[after.shift.chain.length - 1].end === endB2;
   // The pinned now-vs-after line (patch #14): the END of the 14-hour window itself, from the
   // same two evaluations this screen already makes. Paired rests after the anchor are
@@ -6488,7 +6511,7 @@ export function splitFixes(s: State, sc: SplitScenario): SplitFix[] {
   if (sc.planViol.length > 0) {
     // The engine's own driving time at the end of Break 1 + the on-duty stretch (one extra evaluate).
     const lead = sc.plan.filter((r) => r.note === 'Break 1' || r.note === 'On duty');
-    const room = Math.max(0, Math.min(SPLIT_BLOCK_MAX.drive, evaluate([...sc.base, ...lead], { asOf: sc.endDwell, config: safeRulesConfig(s.config) }).driveNow));
+    const room = Math.max(0, Math.min(SPLIT_BLOCK_MAX.drive, evaluateLive([...sc.base, ...lead], { asOf: sc.endDwell, config: safeRulesConfig(s.config) }).driveNow));
     if (room < drive) out.push({ id: 'shortenDrive', block: 'drive', label: `Shorten the drive to ${dur(room)}`, patch: { drive: room } });
   }
   return out;
@@ -6678,7 +6701,7 @@ function SplitTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation })
     return { ...s, segments: seed.segments, tentative: [], current: null };
   }, [s, customClocks, now]);
   const effEv = useMemo(
-    () => (customClocks ? evaluate(effState.segments, { asOf: now, config: safeRulesConfig(s.config) }) : ev),
+    () => (customClocks ? evaluateLive(effState.segments, { asOf: now, config: safeRulesConfig(s.config) }) : ev),
     [customClocks, effState, now, s.config, ev],
   );
   // A partial carrying every draft key is a whole-draft load ("Try an example split"):
@@ -6754,9 +6777,9 @@ function SplitTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation })
             ? <p class="muted"><b>Next pair (optional):</b> your {clock(nextLeg.start)}–{clock(nextLeg.end)} rest ({dur(nextLeg.duration)} {nextLeg.longestSB >= nextLeg.duration ? 'sleeper' : nextLeg.longestSB > 0 ? 'sleeper and off duty' : 'off duty'}) can also be the first half of your next split. It needs {nextNeed}. This does not change the pair above.</p>
             : null)
           : ev.shift.pendingSplitLeg && ev.shift.pendingSplitLeg.isReset
-          ? <p><b>Your {dur(ev.shift.pendingSplitLeg.duration)} rest included 7+ hours in the sleeper.</b> A later break of 2h+ can pair with it so that break won't count against your 14-hour window (FMCSA FAQ 22) — it won't add driving time, but it pauses your 14. Clocks below assume a plain 10-hour reset until you take that break.</p>
+          ? <p><b>Your {dur(ev.shift.pendingSplitLeg.duration)} rest included 7+ straight hours in the sleeper.</b> A later break of 2h+ can pair with it so that break won't count against your 14-hour window (FMCSA FAQ 22) — it won't add driving time, but it pauses your 14. Clocks below assume a plain 10-hour reset until you take that break.</p>
           : ev.shift.pendingSplitLeg
-          ? <p><b>First half of a split logged:</b> {dur(ev.shift.pendingSplitLeg.duration)} ending {clock(ev.shift.pendingSplitLeg.end)} ({ev.shift.pendingSplitLeg.longestSB >= 420 ? '7h+ in the sleeper — pair with a 2h+ break later' : `pair with at least 7h straight in the sleeper, and ${dur(Math.max(120, 600 - ev.shift.pendingSplitLeg.duration))} or more to total 10h`}). Until you finish the second break, this time still <b>counts against your 14-hour window</b>.</p>
+          ? <p><b>First half of a split logged:</b> {dur(ev.shift.pendingSplitLeg.duration)} ending {clock(ev.shift.pendingSplitLeg.end)} ({ev.shift.pendingSplitLeg.longestSB >= 420 ? '7h+ straight in the sleeper — pair with a 2h+ break later' : `pair with at least 7h straight in the sleeper, and ${dur(Math.max(120, 600 - ev.shift.pendingSplitLeg.duration))} or more to total 10h`}). Until you finish the second break, this time still <b>counts against your 14-hour window</b>.</p>
           : <p class="muted">No break of 2 hours or more logged yet since your clocks started at {clock(ev.shift.anchor)}.</p>}
         {!activeNow && ev.shift.chain.length >= 2 && <p class="trust">Active split: your clocks count from {clock(ev.shift.anchor)} (end of first paired rest).</p>}
       </Card>
@@ -6944,7 +6967,7 @@ function PlanCompare({ both, from, view, onView }: { both: ReturnType<typeof pla
       <ol class="itin">{plan.steps.map((st, i) => <li key={i}><span class="dot" style={{ background: STATUS_COLOR[st.segment.status] }} /><span><b>{at(st.segment.start)}</b> {plainStepReason(st.reason)}</span><span class="muted">{dur(st.segment.end - st.segment.start)}{st.segment.status === 'D' ? ` · mi ${Math.round(st.fromMile)}→${Math.round(st.toMile)}` : ''}</span></li>)}</ol>
       {plan.warnings.map((w, i) => <p key={i} class="warnbox">{w}</p>)}
       <ViolationList items={plan.evaluation.violations} from={from} />
-      {chosen === 'split' && <p class="trust">The split plan only works if you log the rests as shown — at least 2 hours off duty or in the sleeper for the shorter break, and at least 7 hours straight in the sleeper for the longer one. Any shorter and you'll need a full 10-hour break instead.</p>}
+      {chosen === 'split' && <p class="trust">The split plan only works if you log the rests as shown — at least 2 hours off duty or in the sleeper for the shorter break, at least 7 hours straight in the sleeper for the longer one, totaling at least 10 hours. Otherwise you need a full 10-hour break.</p>}
       {chosen === 'restart34' && <p class="trust">A 34-hour restart resets your 60/70-hour week (§395.3(c)) and also gives you a fresh 11- and 14-hour day (§395.3(a)(1)). Use it when your weekly hours are what's holding you up — compare its arrival time against waiting for hours to roll back each night.</p>}
     </>
   );
@@ -6985,7 +7008,7 @@ export function isoDayWords(isoDay: string): string {
  */
 export function hoursBackDays(s: State, now: number, ev: FullEvaluation): FullEvaluation['cycle']['forecast'] {
   let long: FullEvaluation;
-  try { long = evaluate(allSegments(s, now), { asOf: now, config: safeRulesConfig(s.config), forecastDays: ev.cycle.windowDays }); } catch { return ev.cycle.forecast.filter((f) => f.dropsOff > 0); }
+  try { long = evaluateLive(allSegments(s, now), { asOf: now, config: safeRulesConfig(s.config), forecastDays: ev.cycle.windowDays }); } catch { return ev.cycle.forecast.filter((f) => f.dropsOff > 0); }
   return long.cycle.forecast.filter((f) => f.dropsOff > 0);
 }
 export function nextBackSentence(ev: FullEvaluation, back: FullEvaluation['cycle']['forecast'], now: number, cfg: State['config']): string {
@@ -10099,8 +10122,8 @@ function LegalTab({ s, now, onBack }: { s: State; now: number; onBack: () => voi
           {([
             ['adverse', 'Weather / crash'],
             ['pc', 'Personal use'],
-            ['ym', 'Yard move'],
-            ['bigday', '16-hr day'],
+            ['yard', 'Yard move'],
+            ['sixteen', '16-hr day'],
             ['safehaven', 'Safe haven'],
           ] as [LegalItemId, string][]).map(([id, label]) => (
             <button key={id} type="button" class="mini" data-legal-quick-pick={id} onClick={() => pickItem(id)}>{label}</button>
@@ -12568,6 +12591,7 @@ function LoadTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
             {!best.feasible && loadFix && <button class="primary wide fixit" onClick={() => replaceLoadDraft({ leaveIn: loadFix.leaveIn, waitOff: true })}>{loadFix.label}</button>}
           </>}
           {!best.feasible && advice?.fixSearched && !advice.fix && <div class="verdict-sub">No amount of extra rest before leaving makes this one legal — the load itself has to change.</div>}
+          <p class="muted small" data-load-estimate-note="1" style="margin:4px 0 0">Planning estimate — your official log and carrier ELD govern.</p>
         </div>
       </section>
       {draftUndo && (
@@ -12670,7 +12694,7 @@ function TripTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
     [s, now, customClocks],
   );
   const effEv = useMemo(
-    () => (customClocks ? evaluate(tripSegs, { asOf: now, config: safeRulesConfig(s.config) }) : ev),
+    () => (customClocks ? evaluateLive(tripSegs, { asOf: now, config: safeRulesConfig(s.config) }) : ev),
     [customClocks, tripSegs, now, s.config, ev],
   );
   const both = useMemo(() => planTripAll(tripSegs, {
@@ -13261,6 +13285,7 @@ function SettingsTab({
       <DriverSettingsCard driverName={driverName} />
       {/* D18 (audit): the one-release "Hours coming back has moved to Plan ›" row is retired. */}
       <Card title="Rules">
+        <p class="muted small" data-rules-scope="1">US federal interstate property-carrying rules only (49 CFR 395) — no Canada, Alaska, Hawaii, intrastate, oilfield, or passenger rules.</p>
         <label>Cycle<Toggle options={[['70/8', '70 hr / 8 days'], ['60/7', '60 hr / 7 days']]} value={c.cycle} onChange={(v) => setC({ cycle: v })} /></label>
         <button
           type="button"
@@ -13276,7 +13301,7 @@ function SettingsTab({
           <Icon d={I.next} />
         </button>
         <TimeZoneField value={c.timeZone} onChange={(v) => setC({ timeZone: v })} />
-        <label class="check"><input type="checkbox" checked={c.shortHaul} onChange={(e) => setC({ shortHaul: (e.target as HTMLInputElement).checked })} /> Short-haul (§395.1(e)) — no 30-min break rule</label>
+        <label class="check"><input type="checkbox" checked={c.shortHaul} onChange={(e) => setC({ shortHaul: (e.target as HTMLInputElement).checked })} /> Short-haul (§395.1(e), §395.3(a)(3)(ii)) — no 30-min break only while staying within 150 air miles and released within 14h</label>
         {/* Gemini round, item H: the control is a row, not a section — the last row of the Now
             screen, just above the status buttons — so the copy says where to scroll. */}
         {/* A8 (audit): a button to the sheet, not directions to it. */}
@@ -13322,7 +13347,7 @@ function SettingsTab({
           onClick={(e) => {
             const cur = getState();
             const tapNow = cur.nowOverride ?? nowMin();
-            const tapEv = evaluate(allSegments(cur, tapNow), { asOf: tapNow, config: safeRulesConfig(cur.config) });
+            const tapEv = evaluateLive(allSegments(cur, tapNow), { asOf: tapNow, config: safeRulesConfig(cur.config) });
             (e.currentTarget as HTMLAnchorElement).href = bugReportMailtoHref(cur, tapEv, tapNow);
           }}
         >Email a bug report</a>
@@ -13353,8 +13378,7 @@ function SettingsTab({
         <p class="muted small">Everything stays on this phone. Nothing is uploaded.</p>
       </Card>
       <Card title="About">
-        <p class="small">{CLOCK14_DISCLAIMER_TEXT}</p>
-        <p class="small" data-scope-line="1">Clock 14 covers US interstate property-carrying rules (49 CFR 395). No Canada, oilfield, or passenger-carrying rules.</p>
+        <TermsOfUse />
         <p class="muted small build-line" data-build-line onContextMenu={(e) => e.preventDefault()} onPointerDown={startPress} onPointerUp={cancelPress} onPointerCancel={cancelPress} onPointerLeave={cancelPress} onMouseDown={startPress} onMouseUp={cancelPress} onMouseLeave={cancelPress} onTouchStart={startPress} onTouchEnd={cancelPress} onTouchCancel={cancelPress}>Build {__BUILD__} · now {clock(now)}</p>
       </Card>
       {/* C5 (taste, 2026-11-20): hidden from casual poking on More behind a long-press on the build
@@ -13491,7 +13515,7 @@ function SpeakAskDialog({ closing = false }: { closing?: boolean }) {
       if (cur.current.status === 'D') {
         try {
           const at = nowMin();
-          const ev2 = evaluate(allSegments(cur, at), { asOf: at, config: cur.config });
+          const ev2 = evaluateLive(allSegments(cur, at), { asOf: at, config: cur.config });
           speakAloud(statusSpeech('D', cur.current.since, ev2.driveNow, ev2.mustStopBy));
         } catch { /* the setting is on either way; the next alert will speak */ }
       } else {
@@ -13911,12 +13935,12 @@ function AppShell({ driverName }: { driverName: string }) {
   const sampleShiftActive = !!(s.disclaimerAcked && s.firstRunSimple && s.walkthroughDone !== true && freshNow);
   const sampleSegments = useMemo(() => (sampleShiftActive ? buildSampleShift(now) : null), [sampleShiftActive, now]);
   const realResult = useMemo(() => {
-    try { return { ev: evaluate(allSegments(s, now), { asOf: now, config: s.config }), err: null }; }
+    try { return { ev: evaluateLive(allSegments(s, now), { asOf: now, config: s.config }), err: null }; }
     catch (e) { return { ev: null, err: e instanceof Error ? e.message : String(e) }; }
   }, [s, now]);
   const result = useMemo(() => {
     if (!sampleSegments) return realResult;
-    try { return { ev: evaluate(sampleSegments, { asOf: now, config: s.config }), err: null }; }
+    try { return { ev: evaluateLive(sampleSegments, { asOf: now, config: s.config }), err: null }; }
     catch (e) { return { ev: null, err: e instanceof Error ? e.message : String(e) }; }
   }, [sampleSegments, realResult, now, s.config]);
   const ev = result.ev;
@@ -14051,7 +14075,7 @@ function AppShell({ driverName }: { driverName: string }) {
       if (st.nowOverride !== null) { welcomeCheck(st, 0, null); return; }
       const t = nowMin();
       let e: FullEvaluation | null = null;
-      try { e = evaluate(allSegments(st, t), { asOf: t, config: safeRulesConfig(st.config) }); } catch { e = null; }
+      try { e = evaluateLive(allSegments(st, t), { asOf: t, config: safeRulesConfig(st.config) }); } catch { e = null; }
       welcomeCheck(st, t, e);
     };
     check();

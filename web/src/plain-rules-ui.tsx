@@ -14,7 +14,7 @@ export function PlainRules({ onTry }: { onTry: (tool: NonNullable<PlainRule['too
   return (
     <>
       <h1 class="screen-title">Plain Rules</h1>
-      <p class="muted small tool-sub">Federal hours-of-service rules for property-carrying drivers.</p>
+      <p class="muted small tool-sub">US federal interstate hours-of-service rules for property-carrying drivers (no Canada, Alaska, Hawaii, oilfield, or passenger rules; state intrastate rules can differ).</p>
       <p class="muted small plain-rules-note">Plain-language guide, not legal advice. Your ELD and the official FMCSA rules govern.</p>
       <input class="plain-rules-search" type="search" aria-label="Search Plain Rules" placeholder="Search Plain Rules" value={query} onInput={(e) => setQuery(e.currentTarget.value)} />
       <section class="plain-rules-list" aria-labelledby="plain-rules-list-title">
