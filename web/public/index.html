@@ -41,8 +41,10 @@
   if (theme === 'day') root.setAttribute('data-theme', 'day');
   else if (theme === 'winddown') root.setAttribute('data-theme', 'winddown');
   else root.removeAttribute('data-theme');
+  var reduced = false;
+  try { reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { /* keep intro chrome dark */ }
   var meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', theme === 'day' ? '#e4e9ee' : theme === 'winddown' ? '#0e0a07' : '#06112e');
+  if (meta) meta.setAttribute('content', !reduced ? '#06112e' : theme === 'day' ? '#e4e9ee' : theme === 'winddown' ? '#0e0a07' : '#06112e');
 })();
 </script>
 <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -52,8 +54,6 @@
 <link rel="manifest" href="./manifest.webmanifest" />
 <link rel="icon" href="./icon-192.png" type="image/png" />
 <link rel="apple-touch-icon" href="./icon-192.png" />
-<link rel="preload" as="image" href="./splash-1080x1920.webp" type="image/webp" media="(min-aspect-ratio: 501/1000)" />
-<link rel="preload" as="image" href="./splash-1179x2556.webp" type="image/webp" media="(max-aspect-ratio: 1/2)" />
 <link rel="apple-touch-startup-image" href="./splash-1179x2556.webp" media="screen and (device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
 <link rel="apple-touch-startup-image" href="./splash-1080x1920.webp" media="screen and (device-width: 360px) and (device-height: 640px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait)" />
 <style id="launch-first-paint">

@@ -462,6 +462,7 @@ function simulateStrategy(
 
   const shifts: ProjectedShift[] = [];
   let wall: RecapWallInfo | null = null;
+  let lastShiftEnd: number | null = null;
 
   for (let k = 0; k < plannedShifts.length; k++) {
     const dayIdx = firstShiftDayIdx + k;
@@ -470,12 +471,14 @@ function simulateStrategy(
     snapshotDayStart(dayIdx);
 
     const planned = Math.max(0, Math.min(LIMITS.WINDOW, Math.round(plannedShifts[k])));
-    const shiftStart = wallMinuteInCarrierDay(frame.start, frame.end, shiftStartMinutes, config);
-    const shiftEnd = shiftStart + planned;
+    const wallStart = wallMinuteInCarrierDay(frame.start, frame.end, shiftStartMinutes, config);
+    // BUG-06: enforce >=10h (600m) off-duty rest between projected shifts across DST spring-forward days.
+    const shiftStart: number = lastShiftEnd !== null ? Math.max(wallStart, lastShiftEnd + LIMITS.RESET) : wallStart;
+    const shiftEnd: number = shiftStart + planned;
 
     const leg1End = Math.min(shiftEnd, frame.end);
     const plannedLeg1 = Math.max(0, leg1End - shiftStart);
-    const plannedLeg2 = Math.max(0, shiftEnd - frame.end);
+    const plannedLeg2 = Math.max(0, shiftEnd - Math.max(shiftStart, frame.end));
     const crossesBoundary = plannedLeg2 > 0;
 
     // If the 34h reset finishes strictly before this shift starts, apply it now so
@@ -499,7 +502,7 @@ function simulateStrategy(
 
     // Leg 2 on dayIdx + 1 (after carrier-day roll)
     const r2 = plannedLeg2 > 0
-      ? runLeg(dayIdx + 1, nextFrame.start, shiftEnd)
+      ? runLeg(dayIdx + 1, Math.max(shiftStart, nextFrame.start), shiftEnd)
       : { usable: 0, blocked: false, overlap: 0, resetCompleted: false };
     if (r2.resetCompleted) resetCompletesHere = true;
 
@@ -543,6 +546,7 @@ function simulateStrategy(
       resetCompletesHere,
     };
     shifts.push(entry);
+    if (planned > 0) lastShiftEnd = shiftEnd;
 
     if (wall === null && pinched && !entry.blockedByReset) {
       wall = {

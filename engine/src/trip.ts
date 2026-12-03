@@ -124,7 +124,19 @@ export function planTrip(history: Segment[], input: TripInput): TripPlan {
 
   let guard = 0;
   while (mile < input.distanceMiles - 1e-9 && guard++ < 200) {
-    const ev = evaluate([...base, ...plan], { asOf: t, config: input.config });
+    let ev = evaluate([...base, ...plan], { asOf: t, config: input.config });
+    // B4 (BUG-02 mid-plan): if shortHaul is set and the active shift inside the plan has crossed
+    // hour 14 (extended window, elapsed > 14h, or split-sleeper chain), the §395.1(e)(1) 30-min
+    // break exemption no longer applies for that shift.
+    if (ev.config.shortHaul) {
+      const sh = ev.shift;
+      const isFresh = sh.anchor === t && sh.driveUsed === 0 && sh.windowUsed === 0;
+      const crossed14 = sh.limits.window > LIMITS.WINDOW
+        || (!isFresh && ((t - sh.shiftStart) > LIMITS.WINDOW || sh.chain.length > 0));
+      if (crossed14) {
+        ev = evaluate([...base, ...plan], { asOf: t, config: { ...ev.config, shortHaul: false } });
+      }
+    }
     const nextStopMile = stopIdx < stops.length ? stops[stopIdx].atMile : Infinity;
     const legMiles = Math.min(input.distanceMiles, nextStopMile) - mile;
     const legMinutes = Math.ceil((legMiles / mph) * 60);
@@ -133,7 +145,14 @@ export function planTrip(history: Segment[], input: TripInput): TripPlan {
       // Out of hours: pick the rest that clears the binding limit.
       const last = plan[plan.length - 1];
       const lastRestLen = last && (last.status === 'OFF' || last.status === 'SB') ? last.end - last.start : 0;
-      if (ev.binding === 'BREAK_30') {
+      const canPairSplit = input.restStrategy === 'split'
+        && ev.shift.pendingSplitLeg !== null
+        && !(ev.shift.pendingSplitLeg.isReset && (ev.binding === 'DRIVE_11' || ev.shift.driveRemaining <= 0))
+        && lastRestLen < LIMITS.SPLIT_MIN_SHORT;
+      const skipBreakForSplit = ev.binding === 'BREAK_30'
+        && ev.shift.windowRemaining <= LIMITS.BREAK_LEN
+        && canPairSplit;
+      if (ev.binding === 'BREAK_30' && !skipBreakForSplit) {
         push('OFF', LIMITS.BREAK_LEN, '30-minute break (8h driving rule)');
       } else if (ev.binding === 'CYCLE') {
         // §395.3(c): any 7/8-day period may end with ≥34 consecutive hours off duty. Waiting for
@@ -143,6 +162,22 @@ export function planTrip(history: Segment[], input: TripInput): TripPlan {
         } else {
           const rest = waitForCycle(ev, t);
           push('OFF', rest.minutes, rest.reason);
+        }
+      } else if (canPairSplit) {
+        // (a reset-as-first-leg pairing — FAQ 22 — keeps the anchor at shift start, so it can't restore driving time; skip it when the 11 binds)
+        // BUG-03: run split pairing before the extend-to-10h top-up (when lastRestLen < 2h) and skip
+        // a separate 30-min break when a >=7h SB or >=2h OFF pairing is about to start with <=30m of window left.
+        const leg = ev.shift.pendingSplitLeg!;
+        const need = Math.max(leg.qualifiesLongSB ? LIMITS.SPLIT_MIN_SHORT : LIMITS.SPLIT_MIN_SB, LIMITS.SPLIT_TOTAL - leg.duration);
+        const sbAlready = last?.status === 'SB' ? lastRestLen : 0;
+        const extra = leg.qualifiesLongSB
+          ? Math.max(0, need - lastRestLen)
+          : Math.max(LIMITS.SPLIT_MIN_SB - sbAlready, need - lastRestLen);
+        if (extra > 0) {
+          const why = leg.isReset ? `pairs with your ${fmtH(leg.duration)} sleeper reset (FMCSA FAQ 22) — excluded from the 14` : `pairs with the ${fmtH(leg.duration)} rest ending ${hhmm(leg.end)} (split; clocks recalc from that rest's end)`;
+          push(leg.qualifiesLongSB ? 'OFF' : 'SB', extra, `${leg.qualifiesLongSB ? 'Off duty' : 'Sleeper'} ${fmtH(extra)} — ${why}`);
+        } else {
+          push('OFF', Math.max(LIMITS.RESET - lastRestLen, 60), 'Extend to a full 10-hour reset');
         }
       } else if (lastRestLen > 0) {
         // We just rested and still have nothing: top the rest up to a full 10h reset.
@@ -155,12 +190,6 @@ export function planTrip(history: Segment[], input: TripInput): TripPlan {
         // (§395.1(g)(1)(ii)(B)), so it is the earliest possible pairing.
         const leg = input.splitFirstLeg ?? LIMITS.SPLIT_MIN_SB;
         push('SB', leg, `Sleeper ${fmtH(leg)} — opens a split (long leg, §395.1(g)(1)(ii)(B))`);
-      } else if (input.restStrategy === 'split' && ev.shift.pendingSplitLeg && !(ev.shift.pendingSplitLeg.isReset && ev.binding === 'DRIVE_11')) {
-        // (a reset-as-first-leg pairing — FAQ 22 — keeps the anchor at shift start, so it can't restore driving time; skip it when the 11 binds)
-        const leg = ev.shift.pendingSplitLeg;
-        const need = Math.max(leg.qualifiesLongSB ? LIMITS.SPLIT_MIN_SHORT : LIMITS.SPLIT_MIN_SB, LIMITS.SPLIT_TOTAL - leg.duration);
-        const why = leg.isReset ? `pairs with your ${fmtH(leg.duration)} sleeper reset (FMCSA FAQ 22) — excluded from the 14` : `pairs with the ${fmtH(leg.duration)} rest ending ${hhmm(leg.end)} (split; clocks recalc from that rest's end)`;
-        push(leg.qualifiesLongSB ? 'OFF' : 'SB', need, `${leg.qualifiesLongSB ? 'Off duty' : 'Sleeper'} ${fmtH(need)} — ${why}`);
       } else {
         push('OFF', LIMITS.RESET, '10-hour reset (11/14 exhausted)');
       }
@@ -169,14 +198,14 @@ export function planTrip(history: Segment[], input: TripInput): TripPlan {
 
     if (legMinutes <= ev.driveNow) {
       push('D', legMinutes, `Drive ${Math.round(legMiles)} mi`, mile + legMiles);
-      if (stopIdx < stops.length && Math.abs(mile - stops[stopIdx].atMile) < 1e-6) {
+      while (stopIdx < stops.length && Math.abs(mile - stops[stopIdx].atMile) < 1e-6) {
         const s = stops[stopIdx++];
         push(s.status, s.minutes, s.label);
       }
     } else {
       // Drive what we can, then stop; loop will insert the right rest.
       const partMiles = (ev.driveNow / 60) * mph;
-      push('D', ev.driveNow, `Drive ${Math.round(partMiles)} mi (${bindingName(ev.binding, input.config)})`, mile + partMiles);
+      push('D', ev.driveNow, `Drive ${Math.round(partMiles)} mi (${bindingName(ev.binding, ev)})`, mile + partMiles);
     }
   }
   if (guard >= 200) warnings.push('Planner hit its iteration limit; trip may be infeasible under current hours.');
@@ -255,11 +284,11 @@ const fmtH = (m: number) => (m % 60 === 0 ? `${m / 60}h` : `${Math.floor(m / 60)
 const hhmm = (m: number) => { const d = new Date(m * 60000); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
 /** Driver-facing name for the binding limit — the enum id (DRIVE_11, BREAK_30…) is internal, never UI copy. */
-function bindingName(b: string, cfg?: Partial<RulesConfig>): string {
+function bindingName(b: string, ev: FullEvaluation): string {
   switch (b) {
-    case 'DRIVE_11': return '11-hour driving limit';
-    case 'WINDOW_14': return '14-hour window';
-    case 'CYCLE': return cfg?.cycle === '60/7' ? '60-hour cycle' : '70-hour cycle';
+    case 'DRIVE_11': return `${ev.shift.limits.drive / 60}-hour driving limit`;
+    case 'WINDOW_14': return `${ev.shift.limits.window / 60}-hour window`;
+    case 'CYCLE': return `${ev.cycle.limit / 60}-hour cycle`;
     case 'BREAK_30': return '30-minute break due';
     default: return 'hours limit';
   }

@@ -64,3 +64,111 @@ test('trip planner: a stop exactly at the destination IS in the plan', () => {
   assert.ok(p.steps.some((s) => s.reason === 'Receiver'), 'unloading on arrival is a real stop');
   assert.equal(p.warnings.length, 0, 'and it needs no warning');
 });
+
+// --- CARBONFIX Part B engine pins (B1/BUG-03, B2/BUG-07b, B3/BUG-07c, B4/BUG-02 mid-plan) ---
+
+test('B1 (BUG-03): split strategy pairs pending short leg immediately when BREAK_30 fires <=30m before hour 14', () => {
+  // History: 12h OFF, 2.5h ON, 3h OFF (pending short leg), 8h D -> break due with 30m window left, 3h drive left.
+  // Starting 7h SB immediately satisfies both the 30m break and the 7/3 split: arrival +600m (vs +780m reset10).
+  const T0 = M('2026-11-30T12:00:00Z');
+  const hist3h: Segment[] = [
+    { status: 'OFF', start: T0 - 720, end: T0 },
+    { status: 'ON', start: T0, end: T0 + 150 },
+    { status: 'OFF', start: T0 + 150, end: T0 + 330 },
+    { status: 'D', start: T0 + 330, end: T0 + 810 },
+  ];
+  const dep = T0 + 810;
+  const all3 = planTripAll(hist3h, { departure: dep, distanceMiles: 165, mph: 55, config: CFG70 });
+  assert.equal(all3.split.feasible, true, 'split plan must be feasible with 0 violations');
+  assert.equal(all3.split.arrival - dep, 600, '7/3 split must arrive at +600m (7h SB + 3h D), not +780m');
+  assert.equal(all3.reset10.arrival - dep, 780, 'reset10 arrives at +780m');
+  assert.equal(all3.faster, 'split', 'split must win over reset10');
+
+  // 2h pending short leg with 30m window left -> 8h SB immediately + 3h D = +660m (vs +780m reset10).
+  const hist2h: Segment[] = [
+    { status: 'OFF', start: T0 - 720, end: T0 },
+    { status: 'ON', start: T0, end: T0 + 210 },
+    { status: 'OFF', start: T0 + 210, end: T0 + 330 },
+    { status: 'D', start: T0 + 330, end: T0 + 810 },
+  ];
+  const all2 = planTripAll(hist2h, { departure: dep, distanceMiles: 165, mph: 55, config: CFG70 });
+  assert.equal(all2.split.feasible, true, '8/2 split plan must be feasible with 0 violations');
+  assert.equal(all2.split.arrival - dep, 660, '8/2 split must arrive at +660m (8h SB + 3h D)');
+  assert.equal(all2.faster, 'split', '8/2 split must win over reset10');
+
+  // Control: 3h short leg with 60m window left -> 30m break + 30m D + 7h SB + 2.5h D = +630m.
+  const histCtrl: Segment[] = [
+    { status: 'OFF', start: T0 - 720, end: T0 },
+    { status: 'ON', start: T0, end: T0 + 120 },
+    { status: 'OFF', start: T0 + 120, end: T0 + 300 },
+    { status: 'D', start: T0 + 300, end: T0 + 780 },
+  ];
+  const depCtrl = T0 + 780;
+  const allCtrl = planTripAll(histCtrl, { departure: depCtrl, distanceMiles: 165, mph: 55, config: CFG70 });
+  assert.equal(allCtrl.split.feasible, true);
+  assert.equal(allCtrl.split.arrival - depCtrl, 630);
+  assert.equal(allCtrl.faster, 'split');
+});
+
+test('B2 (BUG-07b): two stops at the destination mile are both included (second stop not dropped)', () => {
+  const T0 = M('2026-11-30T12:00:00Z');
+  const hist: Segment[] = [{ status: 'OFF', start: T0 - 720, end: T0 }];
+  const p = planTrip(hist, {
+    departure: T0,
+    distanceMiles: 110,
+    mph: 55,
+    config: CFG70,
+    stops: [
+      { atMile: 110, minutes: 60, status: 'ON', label: 'Receiver A' },
+      { atMile: 110, minutes: 45, status: 'ON', label: 'Receiver B' },
+    ],
+  });
+  assert.ok(p.steps.some((s) => s.reason === 'Receiver A'), 'first destination stop must be present');
+  assert.ok(p.steps.some((s) => s.reason === 'Receiver B'), 'second destination stop must not be dropped');
+  assert.equal(p.arrival - T0, 120 + 60 + 45, 'arrival must include drive + both destination stops');
+  assert.equal(p.warnings.length, 0);
+});
+
+test('B3 (BUG-07c): bindingName uses effective Adverse/16h limits instead of hardcoded 11h/14h', () => {
+  const T0 = M('2026-11-30T12:00:00Z');
+  const hist: Segment[] = [
+    { status: 'OFF', start: T0 - 720, end: T0 },
+    { status: 'ON', start: T0, end: T0 + 120 },
+    { status: 'OFF', start: T0 + 120, end: T0 + 300 },
+  ];
+  const p = planTrip(hist, {
+    departure: T0 + 300,
+    distanceMiles: 1000,
+    mph: 55,
+    config: { ...CFG70, adverseShifts: [T0] },
+    restStrategy: 'split',
+  });
+  const reasons = p.steps.map((s) => s.reason);
+  assert.ok(reasons.some((r) => r.includes('16-hour window')), `expected 16-hour window under Adverse, got: ${reasons.join(' | ')}`);
+  assert.ok(reasons.some((r) => r.includes('13-hour driving limit')), `expected 13-hour driving limit under Adverse, got: ${reasons.join(' | ')}`);
+  assert.ok(!reasons.some((r) => r.includes('14-hour window')), `must not print stale 14-hour window under Adverse: ${reasons.join(' | ')}`);
+  assert.ok(!reasons.some((r) => r.includes('11-hour driving limit')), `must not print stale 11-hour driving limit under Adverse: ${reasons.join(' | ')}`);
+});
+
+test('B4 (BUG-02 mid-plan): shortHaul plan that crosses hour 14 on a split enforces 30-min break', () => {
+  // Short-haul driver starts 06:00, works 9h ON, takes 3h OFF (pending short leg) -> dep at shift+12h (<=14h, still exempt).
+  // Trip is 11h driving (605 mi): 2h before hour 14, then 7h SB pairs with the 3h OFF (crossing hour 14 on a split),
+  // leaving 9h of driving still to do -> must insert a 30-min break at 8h of post-split driving.
+  const T0 = M('2026-11-30T12:00:00Z');
+  const hist: Segment[] = [
+    { status: 'OFF', start: T0 - 720, end: T0 },
+    { status: 'ON', start: T0, end: T0 + 540 },
+    { status: 'OFF', start: T0 + 540, end: T0 + 720 },
+  ];
+  const dep = T0 + 720; // shift+12h (<=14h, short-haul still exempt at departure)
+  const p = planTrip(hist, {
+    departure: dep,
+    distanceMiles: 605, // 11h total driving (2h before split + 9h after 7h SB split)
+    mph: 55,
+    config: { ...CFG70, shortHaul: true },
+    restStrategy: 'split',
+  });
+  const breakSteps = p.steps.filter((s) => s.reason.includes('30-minute break'));
+  assert.ok(breakSteps.length >= 1, `expected 30-minute break after crossing hour 14 on split, got: ${p.steps.map((s) => s.reason).join(' | ')}`);
+  assert.equal(p.feasible, true);
+});

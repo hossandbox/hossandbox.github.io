@@ -61,6 +61,8 @@ export interface TripDraft {
 export interface State {
   /** Additive Plan-only trial and single unlock; absent on legacy saves = fresh trial. */
   planTrial?: PlanTrial;
+  /** Admitted Plan tool input fingerprints keyed by tool id (BUG-08: unchanged reopen skips re-charge). */
+  admittedPlanRuns?: Record<string, string>;
   segments: Segment[];
   tentative: Segment[];
   current: OpenSegment | null;
@@ -403,6 +405,7 @@ export const INITIAL_STATE: State = {
   breakPresets: DEFAULT_BREAKS.map((b) => ({ ...b })),
   lastEldCheckAt: null, lastExportAt: null, exportNudgeDismissedAt: null, iosInstallNoteDismissed: false,
   activeDriveOdo: null, odometerSamples: [], mphBeforeOdo: null, walkthroughDone: false, firstRunSimple: false,
+  admittedPlanRuns: undefined,
 };
 
 /**
@@ -416,9 +419,13 @@ export function sanitizeConfig(c: Partial<RulesConfig> | null | undefined, fallb
   if (!Number.isInteger(cfg.dayStartHour) || cfg.dayStartHour < 0 || cfg.dayStartHour > 23) cfg.dayStartHour = 0;
   if (typeof cfg.dayStartMinute !== 'number' || !Number.isInteger(cfg.dayStartMinute) || cfg.dayStartMinute < 0 || cfg.dayStartMinute > 59) cfg.dayStartMinute = 0;
   if (cfg.cycle !== '60/7' && cfg.cycle !== '70/8') cfg.cycle = '70/8';
-  const nums = (v: unknown) => (Array.isArray(v) ? v.filter((x) => Number.isFinite(x)) : []);
-  cfg.adverseShifts = nums(cfg.adverseShifts);
-  cfg.sixteenHourShifts = nums(cfg.sixteenHourShifts);
+  const nums = (v: unknown) => (Array.isArray(v) ? [...new Set(v.filter((x): x is number => Number.isFinite(x)))] : []);
+  const adverse = nums(cfg.adverseShifts);
+  const adverseSet = new Set(adverse);
+  // F-01 / BUG-07a: Adverse Driving (§395.1(b)(1)) and 16-Hour Big Day (§395.1(o)) never stack on the
+  // same shift — if a key sits in both lists, drop it from sixteenHourShifts (mirrors toggleException).
+  cfg.adverseShifts = adverse;
+  cfg.sixteenHourShifts = nums(cfg.sixteenHourShifts).filter((k) => !adverseSet.has(k));
   cfg.shortHaul = !!cfg.shortHaul;
   return cfg;
 }
@@ -686,6 +693,15 @@ function parseSavedObj(rawObj: unknown): State {
     const merged: State = { ...INITIAL_STATE, ...(s as Partial<State>),
       config: sanitizeConfig(cfgRaw),
       ...(s.planTrial === undefined ? {} : { planTrial: sanitizePlanTrial(s.planTrial) }),
+      ...(isObj(s.admittedPlanRuns)
+        ? (() => {
+            const clean: Record<string, string> = {};
+            for (const [k, v] of Object.entries(s.admittedPlanRuns as Record<string, unknown>)) {
+              if (typeof k === 'string' && typeof v === 'string') clean[k] = v;
+            }
+            return Object.keys(clean).length ? { admittedPlanRuns: clean } : { admittedPlanRuns: undefined };
+          })()
+        : { admittedPlanRuns: undefined }),
       // The drafts go through the same sanitizers the import path applies (applyImportedState):
       // this merge used to spread them raw, so a damaged save could hang the Split tab on a
       // 1e9-minute draft or print "Range NaN mi" from a string mph (break-test #6).
@@ -843,6 +859,7 @@ function extractDriverData(s: State): DriverStateData {
     },
     dayCloses: rest.dayCloses.map((c) => ({ ...c })),
     breakPresets: rest.breakPresets.map((b) => ({ ...b })),
+    ...(rest.admittedPlanRuns ? { admittedPlanRuns: { ...rest.admittedPlanRuns } } : {}),
   };
 }
 
@@ -1175,8 +1192,12 @@ if (typeof window !== 'undefined') {
   });
 }
 
-/** Recheck admission under the same lock as autosave. Save the wizard's answer with its charge. */
-export function completePlanRun(onAdmitted: () => void, load?: { draft: LoadCheckDraft; answers: LoadCheckAnswers }): boolean | Promise<boolean> {
+/** Recheck admission under the same lock as autosave. Save the wizard's answer or tool fingerprint with its charge. */
+export function completePlanRun(
+  onAdmitted: () => void,
+  load?: { draft: LoadCheckDraft; answers: LoadCheckAnswers },
+  toolRun?: { tool: string; fingerprint: string },
+): boolean | Promise<boolean> {
   return withSaveLock(() => {
     // A queued submit cannot replace a draft that was edited, reset, or already submitted.
     if (load && state.loadCheck !== load.draft) return false;
@@ -1195,8 +1216,17 @@ export function completePlanRun(onAdmitted: () => void, load?: { draft: LoadChec
         return true;
       }
     }
+    if (toolRun && state.admittedPlanRuns?.[toolRun.tool] === toolRun.fingerprint) {
+      onAdmitted();
+      if (trialChanged) subs.forEach((f) => f());
+      return true;
+    }
     onAdmitted();
-    const patch = load ? { loadCheck: { ...load.answers, answered: true, admittedAnswers: load.answers } } : undefined;
+    const patch: Partial<State> | undefined = load
+      ? { loadCheck: { ...load.answers, answered: true, admittedAnswers: load.answers } }
+      : toolRun
+        ? { admittedPlanRuns: { ...(state.admittedPlanRuns ?? {}), [toolRun.tool]: toolRun.fingerprint } }
+        : undefined;
     const update = status.unlocked ? patch : {
       ...patch,
       planTrial: { firstRunAt: status.firstRunAt ?? now, runs: status.runs + 1, unlocked: false },
@@ -1265,7 +1295,25 @@ export function renameActiveDriver(newName: string): DriverActionResult {
  */
 function snapshotSimRecord(s: State): string | null {
   try {
-    const record = { segments: s.segments, tentative: s.tentative, current: s.current, dayCloses: s.dayCloses, historyAcknowledged: s.historyAcknowledged, config: s.config, seededAt: s.seededAt, lastEldCheckAt: s.lastEldCheckAt ?? null, tzChosen: s.tzChosen, weekPlan: s.weekPlan };
+    const record = {
+      segments: s.segments,
+      tentative: s.tentative,
+      current: s.current,
+      dayCloses: s.dayCloses,
+      historyAcknowledged: s.historyAcknowledged,
+      config: s.config,
+      seededAt: s.seededAt,
+      lastEldCheckAt: s.lastEldCheckAt ?? null,
+      tzChosen: s.tzChosen,
+      weekPlan: s.weekPlan,
+      mph: s.mph,
+      trip: s.trip,
+      split: s.split,
+      loadCheck: s.loadCheck,
+      activeDriveOdo: s.activeDriveOdo ?? null,
+      odometerSamples: s.odometerSamples ?? [],
+      mphBeforeOdo: s.mphBeforeOdo ?? null,
+    };
     const raw = JSON.stringify({ record });
     localStorage.setItem(SIM_KEY, raw);
     return raw;
@@ -1935,6 +1983,7 @@ export function applyImportedState(cur: State, d: Partial<State>): Partial<State
     weekPlan: 'weekPlan' in d ? sanitizeWeekPlan(d.weekPlan, cur.weekPlan) : cur.weekPlan,
     // N3 (receptionfix2): an imported log must not inherit "ELD-checked just now" from the prior record.
     lastEldCheckAt: null,
+    admittedPlanRuns: undefined,
   };
 }
 
@@ -2548,12 +2597,43 @@ export function isCurrentShiftExtendedPast14(ev: FullEvaluation): boolean {
   if (sh.limits.window > LIMITS.WINDOW) return true;
   const isFresh = sh.anchor === ev.asOf && sh.driveUsed === 0 && sh.windowUsed === 0;
   if (isFresh) return false;
-  return (ev.asOf - sh.shiftStart) > LIMITS.WINDOW;
+  // BUG-01: when the driver is currently in OFF/SB (or a trailing unlogged gap after release),
+  // measure the last on-duty minute (D/ON) minus shiftStart rather than wall-clock asOf minus
+  // shiftStart, so an on-time short-haul release never incurs a phantom BREAK_30 while off duty.
+  const segs = ev.segments;
+  const lastSeg = segs.length > 0 ? segs[segs.length - 1] : null;
+  const currentlyOnDuty = lastSeg !== null && lastSeg.end >= ev.asOf && (lastSeg.status === 'D' || lastSeg.status === 'ON');
+  if (currentlyOnDuty) {
+    return (ev.asOf - sh.shiftStart) > LIMITS.WINDOW;
+  }
+  let lastOnDutyEnd: number | null = null;
+  for (let i = segs.length - 1; i >= 0; i--) {
+    const s = segs[i];
+    if (s.end <= sh.shiftStart) break;
+    if (s.status === 'D' || s.status === 'ON') {
+      lastOnDutyEnd = Math.min(s.end, ev.asOf);
+      break;
+    }
+  }
+  if (lastOnDutyEnd === null) return false;
+  return (lastOnDutyEnd - sh.shiftStart) > LIMITS.WINDOW;
 }
 
 /** True when the current shift is still exempt from the 30-minute break under §395.1(e)(1). */
 export function isCurrentShiftShortHaulExempt(ev: FullEvaluation): boolean {
   return !!ev.config.shortHaul && !isCurrentShiftExtendedPast14(ev);
+}
+
+/**
+ * Shared BUG-02 helper for planning surfaces (`planTrip`, `planTripAll`, `rescue`, `stack`,
+ * `week`, `flip`, `latestLegalDeparture`, `smallestRestFix`): returns `{ ...cfg, shortHaul: false }`
+ * when `cfg.shortHaul` is set but the current shift has lost the §395.1(e)(1) short-haul break
+ * exemption per `evaluateLive` (Big Day, Adverse, or >14h on duty).
+ */
+export function plannerConfig<T extends Partial<RulesConfig>>(segs: Segment[], now: number, cfg: T, precomputedEv?: FullEvaluation): T {
+  if (!cfg.shortHaul) return cfg;
+  const ev = precomputedEv ?? evaluateLive(segs, { asOf: now, config: cfg });
+  return isCurrentShiftShortHaulExempt(ev) ? cfg : { ...cfg, shortHaul: false };
 }
 
 /**
@@ -2563,9 +2643,28 @@ export function isCurrentShiftShortHaulExempt(ev: FullEvaluation): boolean {
  * ONLY the current shift's break clocks (`breakRemaining`, `driveSinceBreak`, `driveNow`,
  * `binding`, `mustStopBy`) and `BREAK_30` violations inside the current shift. Past genuine
  * §395.1(e)(1) short-haul days keep their exemption and do not gain false `BREAK_30` violations.
+ * Also guards against Adverse + 16-Hour stacking when differing keys map to the same shift (BUG-07a).
  */
 export function evaluateLive(raw: Segment[], opts: EvaluateOptions = {}): FullEvaluation {
-  const ev = evaluate(raw, opts);
+  let ev = evaluate(raw, opts);
+  // BUG-07a evaluation-time guard: if differing keys in adverseShifts and sixteenHourShifts map to
+  // the same shift, drop the conflicting sixteenHourShifts key(s) and re-evaluate so no shift stacks past 16h.
+  const stackedSixteen = new Set<number>();
+  for (const s of ev.shifts) {
+    if (s.exceptionKeys.adverse !== null && s.exceptionKeys.sixteen !== null) {
+      stackedSixteen.add(s.exceptionKeys.sixteen);
+    }
+  }
+  if (ev.shift.exceptionKeys.adverse !== null && ev.shift.exceptionKeys.sixteen !== null) {
+    stackedSixteen.add(ev.shift.exceptionKeys.sixteen);
+  }
+  if (stackedSixteen.size > 0) {
+    const dedupedCfg: RulesConfig = {
+      ...ev.config,
+      sixteenHourShifts: (ev.config.sixteenHourShifts ?? []).filter((k) => !stackedSixteen.has(k)),
+    };
+    ev = evaluate(raw, { ...opts, config: dedupedCfg });
+  }
   if (!ev.config.shortHaul || !isCurrentShiftExtendedPast14(ev)) return ev;
   const evNoSH = evaluate(raw, { ...opts, config: { ...ev.config, shortHaul: false } });
   const sh = ev.shift;
@@ -2932,7 +3031,8 @@ export function latestLegalDeparture(segs: Segment[], input: TripInput, strategy
   // `waitStatus` is the status the driver said the wait will be (or, for a leave-now check, the
   // status he is in — on duty when driving or unset, the careful side that earns no rest credit).
   const waitFrom = input.untilDeparture?.from ?? planned;
-  const sim = (dep: number): TripInput => ({ ...input, departure: dep, untilDeparture: { from: waitFrom, status: waitStatus, label: 'Waiting until departure' } });
+  const effectiveCfg = input.config ? plannerConfig(segs, waitFrom, input.config) : input.config;
+  const sim = (dep: number): TripInput => ({ ...input, ...(effectiveCfg ? { config: effectiveCfg } : {}), departure: dep, untilDeparture: { from: waitFrom, status: waitStatus, label: 'Waiting until departure' } });
   const baseStops = longStops(verdictPlan(planTripAll(segs, sim(planned))), planned);
   const quick = (dep: number) => { const p = planTrip(segs, { ...sim(dep), restStrategy: strategy }); return p.feasible && longStops(p, dep) <= baseStops; };
   const full = (dep: number) => { const p = verdictPlan(planTripAll(segs, sim(dep))); return p.feasible && longStops(p, dep) <= baseStops; };
@@ -2983,8 +3083,9 @@ export function smallestRestFix(segs: Segment[], input: TripInput): { minutes: n
     const u = input.untilDeparture;
     hist.push({ status: u.status, start: u.from, end: planned, tentative: true, note: u.label ?? 'Until departure' });
   }
+  const effectiveCfg = input.config ? plannerConfig(hist, planned, input.config) : input.config;
   const at = (r: number) => verdictPlan(planTripAll(hist, {
-    ...input, departure: planned + r,
+    ...input, ...(effectiveCfg ? { config: effectiveCfg } : {}), departure: planned + r,
     untilDeparture: { from: planned, status: 'OFF' as DutyStatus, label: 'Extra rest before departure' },
   }));
   const top = at(SMALLEST_FIX_CAP_MIN);
@@ -3084,7 +3185,7 @@ export function effectiveTheme(s: Pick<State, 'theme' | 'themeChosen'>, prefersD
   return prefersDark ? 'night' : 'day';
 }
 
-export function applyTheme(t: Theme) {
+export function applyTheme(t: Theme, chromeOverride?: string) {
   if (typeof document === 'undefined') return; // the node test harness has no DOM
   const root = document.documentElement;
   if (t === 'day') root.setAttribute('data-theme', 'day');
@@ -3094,7 +3195,7 @@ export function applyTheme(t: Theme) {
   // in index.html it would show a dark strip above the light app on a fresh install.
   const meta = document.querySelector('meta[name="theme-color"]');
   // The page colour of each palette (--bg in styles.css; the smoke test holds the three together).
-  if (meta) meta.setAttribute('content', t === 'day' ? '#e4e9ee' : t === 'winddown' ? '#0e0a07' : '#06112e');
+  if (meta) meta.setAttribute('content', chromeOverride ?? (t === 'day' ? '#e4e9ee' : t === 'winddown' ? '#0e0a07' : '#06112e'));
 }
 
 /** The hour (0–23) an epoch minute falls in on the DEVICE's own clock — what "at night" means for a screen rule. */

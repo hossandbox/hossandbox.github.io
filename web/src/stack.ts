@@ -36,7 +36,7 @@ import {
   pruneHistory,
   restPeriods,
 } from '../../engine/src/index.ts';
-import { ZONE_LABELS, cycleParamsOf, dur, isValidTimeZone, zoneShort } from './store.ts';
+import { ZONE_LABELS, cycleParamsOf, dur, evaluateLive, isCurrentShiftShortHaulExempt, isValidTimeZone, plannerConfig, zoneShort } from './store.ts';
 import { dayStartWord, safeRulesConfig } from './carrierday.ts';
 
 export const STACK_MIN_STOPS = 2;
@@ -527,9 +527,10 @@ function appendContinuousDrive(
   const maxIter = 2 * Math.ceil(Math.max(1, driveMinutes) / LIMITS.BREAK_AFTER) + 6;
 
   while (rem > 0 && guard++ < maxIter) {
-    const evT = evaluate([...baseHistory, ...prefixSegs, ...segs], { asOf: t, config });
+    const evT = evaluateLive([...baseHistory, ...prefixSegs, ...segs], { asOf: t, config });
+    const exemptAtT = isCurrentShiftShortHaulExempt(evT);
     const brkRem = evT.shift.breakRemaining;
-    if (!config.shortHaul && brkRem <= 0) {
+    if (!exemptAtT && brkRem <= 0) {
       const end = t + LIMITS.BREAK_LEN;
       segs.push({ status: 'OFF', start: t, end, tentative: true, note: '30-min break (8h driving rule)' });
       rests.push({
@@ -546,7 +547,7 @@ function appendContinuousDrive(
       t = end;
       continue;
     }
-    const chunk = config.shortHaul || !Number.isFinite(brkRem) ? rem : Math.min(rem, brkRem);
+    const chunk = exemptAtT || !Number.isFinite(brkRem) ? rem : Math.min(rem, brkRem);
     segs.push({ status: 'D', start: t, end: t + chunk, tentative: true, note: `Drive to ${stopLabel}` });
     t += chunk;
     rem -= chunk;
@@ -1530,20 +1531,21 @@ function pickRemainingHeadline(ev: FullEvaluation, config: RulesConfig): string 
 }
 
 export function evaluateStackChain(input: StackInput): StackResult {
-  const config = safeRulesConfig(input.config);
-  const homeTz = isValidTimeZone(config.timeZone) ? config.timeZone : 'UTC';
+  const rawConfig = safeRulesConfig(input.config);
+  const homeTz = isValidTimeZone(rawConfig.timeZone) ? rawConfig.timeZone : 'UTC';
   const homeZoneName = zoneShort(homeTz);
-  const { limit: cycleLimit, windowDays: cycleWindowDays } = cycleParamsOf(config);
+  const { limit: cycleLimit, windowDays: cycleWindowDays } = cycleParamsOf(rawConfig);
   const logged = input.segments.filter((s) => !s.tentative);
   const departure = Math.max(input.now, Math.round(input.departure ?? input.now));
   const untilStatus: DutyStatus = input.untilDepartureStatus ?? 'ON';
   const leadSegs: Segment[] = departure > input.now
     ? [{ status: untilStatus, start: input.now, end: departure, tentative: true, note: 'Until departure' }]
     : [];
-  const baseHistory = pruneHistory(logged, input.now, config);
-  const evNow = evaluate(baseHistory, { asOf: input.now, config });
+  const baseHistory = pruneHistory(logged, input.now, rawConfig);
+  const config = plannerConfig(baseHistory, input.now, rawConfig);
+  const evNow = evaluateLive(baseHistory, { asOf: input.now, config });
   const evStart = departure > input.now
-    ? evaluate([...baseHistory, ...leadSegs], { asOf: departure, config })
+    ? evaluateLive([...baseHistory, ...leadSegs], { asOf: departure, config })
     : evNow;
 
   const stops = input.stops.slice(0, STACK_MAX_STOPS).map((st, idx) => ({

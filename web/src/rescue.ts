@@ -27,7 +27,7 @@ import {
   pairQualifies,
   restPeriods,
 } from '../../engine/src/index.ts';
-import { cycleParamsOf, dur, isValidTimeZone, zoneShort } from './store.ts';
+import { cycleParamsOf, dur, evaluateLive, isCurrentShiftShortHaulExempt, isValidTimeZone, plannerConfig, zoneShort } from './store.ts';
 import { safeRulesConfig } from './carrierday.ts';
 
 export type RescueDistanceMode = 'miles' | 'hours';
@@ -344,9 +344,10 @@ function appendEngineDrive(
   const maxIter = 2 * Math.ceil(driveMinutes / LIMITS.BREAK_AFTER) + 4;
 
   while (rem > 0 && guard++ < maxIter) {
-    const evT = evaluate([...logged, ...prefixSim, ...segs], { asOf: t, config });
+    const evT = evaluateLive([...logged, ...prefixSim, ...segs], { asOf: t, config });
+    const exemptAtT = isCurrentShiftShortHaulExempt(evT);
     const brkRem = evT.shift.breakRemaining;
-    if (!config.shortHaul && brkRem <= 0) {
+    if (!exemptAtT && brkRem <= 0) {
       segs.push({ status: 'OFF', start: t, end: t + LIMITS.BREAK_LEN, tentative: true, note: '30-min break' });
       steps.push({
         label: '30-min break (required)',
@@ -361,7 +362,7 @@ function appendEngineDrive(
       insertedBreakMinutes += LIMITS.BREAK_LEN;
       continue;
     }
-    const chunk = config.shortHaul || !Number.isFinite(brkRem) ? rem : Math.min(rem, brkRem);
+    const chunk = exemptAtT || !Number.isFinite(brkRem) ? rem : Math.min(rem, brkRem);
     if (firstDriveAt === null) firstDriveAt = t;
     segs.push({ status: 'D', start: t, end: t + chunk, tentative: true, note: 'Remaining drive' });
     steps.push({
@@ -504,9 +505,9 @@ export function evaluateSplitPairing(
   shortLegMinutes: number,
   order: 'short-first' | 'long-first',
 ): SplitPairingCheck {
-  const config = safeRulesConfig(rawConfig);
+  const config = plannerConfig(logged, now, safeRulesConfig(rawConfig));
   const tz = isValidTimeZone(config.timeZone) ? config.timeZone : 'UTC';
-  const evNow = evaluate(logged, { asOf: now, config });
+  const evNow = evaluateLive(logged, { asOf: now, config });
   const loggedRests = restPeriods(evNow.segments);
   const activeRestNow = loggedRests.find((r) => r.start <= now && r.end === now) ?? null;
   const trailingSB = trailingSbAtNow(evNow.segments, now);
@@ -699,8 +700,9 @@ function evaluateCompletingPendingLeg(
   pending: RestPeriod,
   mode: 'completes-pending-short' | 'completes-pending-long',
 ): (SplitPairingCheck & { order: SplitOrder }) | null {
-  const tz = isValidTimeZone(config.timeZone) ? config.timeZone : 'UTC';
-  const evNow = evaluate(logged, { asOf: now, config });
+  const effConfig = plannerConfig(logged, now, config);
+  const tz = isValidTimeZone(effConfig.timeZone) ? effConfig.timeZone : 'UTC';
+  const evNow = evaluateLive(logged, { asOf: now, config: effConfig });
   const loggedRests = restPeriods(evNow.segments);
   const activeRestNow = loggedRests.find((r) => r.start <= now && r.end === now) ?? null;
   const trailingSB = trailingSbAtNow(evNow.segments, now);
@@ -1115,13 +1117,13 @@ function buildSplitStrategy(
  */
 export function simulateRescue(input: RescueInput): RescueSimulation {
   const { now } = input;
-  const config = safeRulesConfig(input.config);
   const logged = input.segments.filter((s) => !s.tentative);
+  const config = plannerConfig(logged, now, safeRulesConfig(input.config));
   const tz = isValidTimeZone(config.timeZone) ? config.timeZone : 'UTC';
   const homeZoneName = zoneShort(tz);
   const { limit: cycleLimit, windowDays: cycleWindowDays } = cycleParamsOf(config);
 
-  const evNow = evaluate(logged, { asOf: now, config });
+  const evNow = evaluateLive(logged, { asOf: now, config });
   const loggedRests = restPeriods(evNow.segments);
   const activeRestNow = loggedRests.find((r) => r.start <= now && r.end === now) ?? null;
   const isFreshNow = evNow.segments.length === 0

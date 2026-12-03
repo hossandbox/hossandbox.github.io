@@ -282,8 +282,8 @@ export function fmtMilesNum(n: number): string {
 }
 
 export function formatCutoffHM(hour: number, minute: number): string {
-  const h = Math.max(0, Math.min(23, Math.trunc(hour)));
-  const m = Math.max(0, Math.min(59, Math.trunc(minute)));
+  const h = Number.isFinite(hour) ? Math.max(0, Math.min(23, Math.trunc(hour))) : MILES_DEFAULT_CUTOFF_HOUR;
+  const m = Number.isFinite(minute) ? Math.max(0, Math.min(59, Math.trunc(minute))) : MILES_DEFAULT_CUTOFF_MIN;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
@@ -303,11 +303,13 @@ export function resolveCutoffMinute(
   cutoffMinuteOfHour: number,
   tz: string,
 ): number {
+  const safeNow = Number.isFinite(now) ? Math.round(now) : 0;
   const safeTz = isValidTimeZone(tz) ? tz : 'UTC';
-  const dow = ((Math.trunc(cutoffDow) % 7) + 7) % 7;
-  const h = Math.max(0, Math.min(23, Math.trunc(cutoffHour)));
-  const m = Math.max(0, Math.min(59, Math.trunc(cutoffMinuteOfHour)));
-  const p = localWallParts(now, safeTz);
+  const rawDow = Number.isFinite(cutoffDow) ? Math.trunc(cutoffDow) : MILES_DEFAULT_CUTOFF_DOW;
+  const dow = ((rawDow % 7) + 7) % 7;
+  const h = Number.isFinite(cutoffHour) ? Math.max(0, Math.min(23, Math.trunc(cutoffHour))) : MILES_DEFAULT_CUTOFF_HOUR;
+  const m = Number.isFinite(cutoffMinuteOfHour) ? Math.max(0, Math.min(59, Math.trunc(cutoffMinuteOfHour))) : MILES_DEFAULT_CUTOFF_MIN;
+  const p = localWallParts(safeNow, safeTz);
   const candidates: number[] = [];
   for (let delta = 0; delta <= 8; delta++) {
     const dt = new Date(Date.UTC(p.y, p.m - 1, p.d + delta));
@@ -316,11 +318,11 @@ export function resolveCutoffMinute(
     const cm = dt.getUTCMonth() + 1;
     const cd = dt.getUTCDate();
     const cand = localToMinute(cy, cm, cd, h, safeTz, m);
-    if (cand >= now) candidates.push(cand);
+    if (cand >= safeNow) candidates.push(cand);
     // DST fall-back repeated hour check (±60m)
     for (const shift of [-60, 60]) {
       const alt = cand + shift;
-      if (alt >= now) {
+      if (alt >= safeNow) {
         const ap = localWallParts(alt, safeTz);
         if (ap.y === cy && ap.m === cm && ap.d === cd && ap.h === h && ap.min === m) {
           candidates.push(alt);
@@ -329,7 +331,7 @@ export function resolveCutoffMinute(
     }
   }
   candidates.sort((a, b) => a - b);
-  return candidates[0] ?? now;
+  return candidates[0] ?? safeNow;
 }
 
 /* ---------- day-0 shift inspection & day-by-day rolling-window simulation ---------- */
@@ -487,14 +489,37 @@ function runDayByDaySimulation(
     const trailingNonDrive = isDay0 ? day0.trailingNonDrive : 0;
 
     const sliceStart = Math.max(f.start, isDay0 ? now : nextShiftEarliestStart);
-    const sliceEnd = Math.min(f.end, cutoffMinute);
-    const wallMinutes = Math.max(0, sliceEnd - sliceStart);
+    const dayEndClip = Math.min(f.end, cutoffMinute);
+    const leg0Wall = Math.max(0, dayEndClip - sliceStart);
 
-    const cycleAfterOverhead = Math.max(0, availCycle - dayOverhead);
+    // BUG-04a: let a shift starting before the carrier-day boundary run overnight into the next
+    // carrier day up to min(shift window end, cutoff), charging cycle buckets per carrier day.
+    const canCross = leg0Wall > 0
+      && availCycle > 0
+      && k + 1 < simFrames.length
+      && cutoffMinute > f.end
+      && shiftDriveRem > 0
+      && shiftWindowRem > 0
+      && sliceStart + shiftWindowRem > f.end;
+    const nextF = canCross ? simFrames[k + 1] : null;
+    const shiftHardEnd = canCross && nextF
+      ? Math.min(sliceStart + shiftWindowRem, nextF.end, cutoffMinute)
+      : dayEndClip;
+    const leg1Wall = canCross ? Math.max(0, shiftHardEnd - f.end) : 0;
+    const wallMinutes = leg0Wall + leg1Wall;
+
+    const maxCycleLeg0 = Math.min(leg0Wall, availCycle);
+    const availCycleNextTotal = canCross ? Math.max(0, limit - windowUsedThrough(idx + 1)) : availCycle;
+    const effAvailCycle = canCross
+      ? Math.min(availCycleNextTotal, maxCycleLeg0 + leg1Wall)
+      : availCycle;
+
+    const cycleAfterOverhead = Math.max(0, effAvailCycle - dayOverhead);
     const wallAfterOverhead = Math.max(0, wallMinutes - dayOverhead);
     const windowAfterOverhead = Math.max(0, shiftWindowRem - dayOverhead);
 
     // Option 1: drive without taking an extra OFF-duty break beyond charged on-duty overhead
+    // (Disclosed in Miles UI copy: assumes overhead >= 30m includes one continuous 30m+ non-driving block.)
     const breakCoveredAtStart = dayShortHaul || (trailingNonDrive + dayOverhead >= LIMITS.BREAK_LEN);
     const breakCoveredMidShift = dayShortHaul || (dayOverhead >= LIMITS.BREAK_LEN);
     const noExtraBreakCap = breakRem === 0
@@ -530,14 +555,28 @@ function runDayByDaySimulation(
     const consumedMinutes = driveMinutes + overheadUsedMinutes;
     const shiftWallUsed = driveMinutes > 0 ? driveMinutes + overheadUsedMinutes + breakOffMinutes : 0;
 
+    // Charge cycle per carrier day when the shift crosses the carrier-day boundary
+    const leg0Consumed = canCross && sliceStart + shiftWallUsed > f.end
+      ? Math.min(consumedMinutes, maxCycleLeg0)
+      : consumedMinutes;
+    const leg1Consumed = canCross && sliceStart + shiftWallUsed > f.end
+      ? Math.max(0, consumedMinutes - leg0Consumed)
+      : 0;
+    buckets[idx] += leg0Consumed;
+    if (leg1Consumed > 0 && idx + 1 < buckets.length) {
+      buckets[idx + 1] += leg1Consumed;
+    }
+
     // Advance explicit 10-hour rest gate for subsequent days
     if (driveMinutes > 0) {
-      nextShiftEarliestStart = sliceStart + shiftWallUsed + LIMITS.RESET;
+      const shiftEnd = leg1Consumed > 0
+        ? Math.max(sliceStart + shiftWallUsed, f.end + leg1Consumed)
+        : sliceStart + shiftWallUsed;
+      nextShiftEarliestStart = shiftEnd + LIMITS.RESET;
     } else if (isDay0 && !day0.isFresh && day0.ongoingRestStart !== null) {
       nextShiftEarliestStart = day0.ongoingRestStart + LIMITS.RESET;
     }
 
-    buckets[idx] += consumedMinutes;
     totalDriveMinutes += driveMinutes;
     totalOverheadMinutes += overheadUsedMinutes;
 
@@ -648,9 +687,15 @@ export function evaluateMilesLeft(input: MilesInput): MilesPlanResult {
   const overheadMinutes = Number.isFinite(input.overheadMinutes)
     ? Math.max(0, Math.min(MILES_MAX_OVERHEAD_MIN, Math.round(input.overheadMinutes)))
     : MILES_DEFAULT_OVERHEAD_MIN;
-  const cutoffDow = ((Math.trunc(input.cutoffDow) % 7) + 7) % 7;
-  const cutoffHour = Math.max(0, Math.min(23, Math.trunc(input.cutoffHour)));
-  const cutoffMinuteOfHour = Math.max(0, Math.min(59, Math.trunc(input.cutoffMinuteOfHour)));
+  const cutoffDow = Number.isFinite(input.cutoffDow)
+    ? ((Math.trunc(input.cutoffDow) % 7) + 7) % 7
+    : MILES_DEFAULT_CUTOFF_DOW;
+  const cutoffHour = Number.isFinite(input.cutoffHour)
+    ? Math.max(0, Math.min(23, Math.trunc(input.cutoffHour)))
+    : MILES_DEFAULT_CUTOFF_HOUR;
+  const cutoffMinuteOfHour = Number.isFinite(input.cutoffMinuteOfHour)
+    ? Math.max(0, Math.min(59, Math.trunc(input.cutoffMinuteOfHour)))
+    : MILES_DEFAULT_CUTOFF_MIN;
 
   // 1. Engine evaluation at `now` with 9 forecast carrier days (covers any 7-day pay-week cutoff)
   const ev = evaluateLive(logged, { asOf: input.now, config, forecastDays: 9 });

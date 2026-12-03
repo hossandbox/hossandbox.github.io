@@ -15,7 +15,7 @@
  */
 import type { DutyStatus, FullEvaluation, RulesConfig, Segment } from '../../engine/src/index.ts';
 import { LIMITS, evaluate, normalize } from '../../engine/src/index.ts';
-import { dur, isValidTimeZone, zoneShort } from './store.ts';
+import { dur, evaluateLive, isCurrentShiftShortHaulExempt, isValidTimeZone, zoneShort } from './store.ts';
 import { safeRulesConfig } from './carrierday.ts';
 
 export type MotelDistanceMode = 'miles' | 'time';
@@ -313,22 +313,15 @@ export function evaluateMotel(input: MotelInput): MotelResult {
 
   // Evaluate from real logged segments only (no tentative what-if rows).
   const logged = input.segments.filter((s) => !s.tentative);
-  const evRaw: FullEvaluation = evaluate(logged, { asOf: now, config: cfg });
+  const evRaw: FullEvaluation = evaluateLive(logged, { asOf: now, config: cfg });
 
-  // Clean 14-hr baseline and 16-hr Big Day (§395.1(o)) what-if evaluations via engine's evaluate():
+  // Clean baseline and 16-hr Big Day (§395.1(o)) what-if evaluations:
+  // - BUG-05: Keep any already-active 16-hr Big Day in the baseline so Motel agrees with Now.
   // - Never double-add +2h if the driver already toggled 16-hr in Now -> ExceptionsSheet.
   // - Let the engine enforce §395.1(o)(3) once-per-7-days / 34-hr-restart eligibility against prior logged uses.
   const existingSixteenKey = evRaw.shift.exceptionKeys.sixteen;
   const existingAdverseKey = evRaw.shift.exceptionKeys.adverse;
-  const evBase: FullEvaluation = existingSixteenKey !== null
-    ? evaluate(logged, {
-        asOf: now,
-        config: {
-          ...cfg,
-          sixteenHourShifts: (cfg.sixteenHourShifts ?? []).filter((k) => k !== existingSixteenKey),
-        },
-      })
-    : evRaw;
+  const evBase: FullEvaluation = evRaw;
 
   // F-01: Adverse Driving and 16-Hour Big Day never stack past 16h — strip Adverse if already set on this shift
   // when checking/evaluating the 16-hour Big Day so Motel never projects an 18h window.
@@ -338,7 +331,7 @@ export function evaluateMotel(input: MotelInput): MotelResult {
     ? { ...cfg, adverseShifts: (cfg.adverseShifts ?? []).filter((k) => k !== existingAdverseKey) }
     : cfg;
   const evBaseNoAdverse: FullEvaluation = existingAdverseKey !== null
-    ? evaluate(logged, {
+    ? evaluateLive(logged, {
         asOf: now,
         config: {
           ...noAdverseCfg,
@@ -348,28 +341,30 @@ export function evaluateMotel(input: MotelInput): MotelResult {
         },
       })
     : evBase;
-  const evBigCandidate: FullEvaluation = evaluate(logged, {
-    asOf: now,
-    config: {
-      ...noAdverseCfg,
-      shortHaul: false,
-      sixteenHourShifts: existingSixteenKey !== null
-        ? (noAdverseCfg.sixteenHourShifts ?? [])
-        : [...(noAdverseCfg.sixteenHourShifts ?? []), evBaseNoAdverse.shift.exceptionKey],
-    },
-  });
+  const evBigCandidate: FullEvaluation = existingSixteenKey !== null
+    ? evaluateLive(logged, { asOf: now, config: { ...noAdverseCfg, shortHaul: false } })
+    : evaluateLive(logged, {
+        asOf: now,
+        config: {
+          ...noAdverseCfg,
+          shortHaul: false,
+          sixteenHourShifts: [...(noAdverseCfg.sixteenHourShifts ?? []), evBaseNoAdverse.shift.exceptionKey],
+        },
+      });
 
-  const bigDayBlockedByLog = input.bigDay && evBigCandidate.shift.limits.window === evBaseNoAdverse.shift.limits.window;
-  const bigDayApplied = input.bigDay && !bigDayBlockedByLog;
-  // When Adverse is already active, Big Day cannot extend window past 16h (keep evBase 16h window, but drop shortHaul if bigDayApplied).
-  const evBig: FullEvaluation = existingAdverseKey !== null && !bigDayBlockedByLog
-    ? (cfg.shortHaul ? evaluate(logged, { asOf: now, config: { ...cfg, shortHaul: false, sixteenHourShifts: (cfg.sixteenHourShifts ?? []).filter((k) => k !== existingSixteenKey) } }) : evBase)
+  const bigDayRequested = input.bigDay || existingSixteenKey !== null;
+  const bigDayBlockedByLog = input.bigDay && existingSixteenKey === null
+    && evBigCandidate.shift.limits.window === evBaseNoAdverse.shift.limits.window;
+  const bigDayApplied = bigDayRequested && !bigDayBlockedByLog;
+  // When Adverse is already active (and 16h wasn't already declared), Big Day cannot extend window past 16h.
+  const evBig: FullEvaluation = existingAdverseKey !== null && existingSixteenKey === null && !bigDayBlockedByLog
+    ? (cfg.shortHaul ? evaluateLive(logged, { asOf: now, config: { ...cfg, shortHaul: false } }) : evBase)
     : evBigCandidate;
   const bigDayLogNote = bigDayBlockedByLog
     ? (evBigCandidate.shift.notes.find((n) => /16-hour/i.test(n)) ?? '16-hour exception already used in the prior 6 carrier days with no 34-hour restart since (§395.1(o)(3)).')
     : null;
 
-  const activeEv = input.bigDay ? evBig : evBase;
+  const activeEv = bigDayRequested ? evBig : evBase;
 
   const driveLimitMinutes = activeEv.shift.limits.drive;
   const driveRemainingMinutes = activeEv.shift.driveRemaining;
@@ -395,7 +390,7 @@ export function evaluateMotel(input: MotelInput): MotelResult {
   // 30-minute break status derived from the driver's real log state at `now`.
   // Swap / hook time is ON duty (not driving), so it counts toward the 30-minute break.
   // F-07: Running past hour 14 on a 16-hour Big Day ends the §395.1(e)(1) short-haul break exemption for that day.
-  const shortHaulExempt = !!cfg.shortHaul && !bigDayApplied;
+  const shortHaulExempt = !!cfg.shortHaul && !bigDayApplied && isCurrentShiftShortHaulExempt(activeEv);
   const breakRemainingMinutes = activeEv.shift.breakRemaining;
   const currentNonDriveMinutes = currentNonDrivingStretch(evRaw.segments, now);
   const needBreakWait = shortHaulExempt
