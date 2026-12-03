@@ -219,7 +219,7 @@ await pin('M2. Big Day ON extends cutoff by +2h with eligibility warning; drive 
   if (r16.binding !== 'WINDOW_16' || !/16-hr Big Day — 49 CFR 395\.1\(o\)/.test(r16.bindingText)) {
     return `16h binding wrong: ${r16.binding} "${r16.bindingText}"`;
   }
-  if (!/previous 5 duty tours/i.test(r16.bigDayEligibilityWarning) || !/once in 7 days/i.test(r16.bigDayEligibilityWarning) || !/34-hour/i.test(r16.bigDayEligibilityWarning)) {
+  if (!/10h straight off/i.test(r16.bigDayEligibilityWarning) || !/previous 5 duty tours/i.test(r16.bigDayEligibilityWarning) || !/within 16h/i.test(r16.bigDayEligibilityWarning) || !/once in 7 days/i.test(r16.bigDayEligibilityWarning) || !/34(?:-hour|h)/i.test(r16.bigDayEligibilityWarning)) {
     return `missing eligibility warning text: "${r16.bigDayEligibilityWarning}"`;
   }
 

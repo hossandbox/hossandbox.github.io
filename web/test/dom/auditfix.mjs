@@ -81,7 +81,7 @@ async function open(seed, W = 412, H = 915) {
   await page.waitForSelector('#root *');
   await unlockSplashInBrowser(page);
   await page.waitForTimeout(200);
-  const ack = page.locator('button', { hasText: /I understand|Understood — don't show again/ });
+  const ack = page.locator('button', { hasText: /I understand|^Understood$/ });
   if (await ack.count()) { await ack.first().click(); await page.waitForTimeout(300); }
   page.ctx = ctx; OPEN.add(ctx);
   return page;
@@ -602,9 +602,9 @@ await section(async () => {
       over: document.documentElement.scrollWidth > document.documentElement.clientWidth,
     };
   });
-  ok('Disclaimer on first run after intro tap: pop-up renders with Clock 14 notice, single "Understood — don\'t show again" button, inert background, and fits viewport cleanly',
-    discModal.hasDialog && discModal.ariaModal === 'true' && /Clock 14 — HOS What-If Planner\. It is not an ELD/.test(discModal.modalText)
-    && discModal.btns.length === 1 && discModal.btns[0] === "Understood — don't show again" && discModal.pagesInert && discModal.fitsViewport && !discModal.over, discModal);
+  ok('Disclaimer on first run after intro tap: pop-up renders with Clock 14 Section A notice, single "Understood" button, inert background, and fits viewport cleanly',
+    discModal.hasDialog && discModal.ariaModal === 'true' && /Clock 14 is a planning aid only\. It is not an ELD/.test(discModal.modalText)
+    && discModal.btns.length === 1 && discModal.btns[0] === 'Understood' && discModal.pagesInert && discModal.fitsViewport && !discModal.over, discModal);
 
   // Narrow phone (360×740): modal still fits cleanly with no horizontal overflow.
   await p.setViewportSize({ width: 360, height: 740 }); await wait(p, 200);
@@ -616,13 +616,13 @@ await section(async () => {
   await p.setViewportSize({ width: 412, height: 915 }); await wait(p, 200);
 
   // Accept disclosure -> straight to Now (no PIN, no name gate, default driver name "Driver").
-  await p.locator('[role="dialog"][aria-labelledby="disclaimer-title"] button', { hasText: "Understood — don't show again" }).click({ timeout: 5000 });
+  await p.locator('[role="dialog"][aria-labelledby="disclaimer-title"] button', { hasText: /^Understood$/ }).click({ timeout: 5000 });
   await p.waitForSelector('section.page-now.is-active', { timeout: 5000 });
   await wait(p, 250);
 
   const afterAck = await p.evaluate(() => {
     const aboutCard = [...document.querySelectorAll('section.page-settings .card')].find((c) => c.querySelector('h2')?.textContent?.trim() === 'About');
-    const aboutText = aboutCard?.querySelector('p.small')?.textContent?.trim() ?? '';
+    const aboutText = aboutCard?.querySelector('[data-terms-of-use="1"]')?.textContent?.trim() ?? '';
     return {
       hasDialog: !!document.querySelector('[role="dialog"][aria-labelledby="disclaimer-title"]'),
       persistedAck: JSON.parse(localStorage.getItem('hos-sandbox-v1') || '{}').disclaimerAcked === true,
@@ -632,8 +632,8 @@ await section(async () => {
       noNowSwitchStrip: !document.querySelector('button[data-driver-strip="1"]'),
     };
   });
-  ok('First-run disclosure completes straight to Now: ack persists & matches Settings -> About verbatim, default driver is "Driver", no header disclaimer line or switch strip',
-    !afterAck.hasDialog && afterAck.persistedAck && afterAck.aboutText === discModal.modalText && !afterAck.oldHeaderLine && afterAck.settingsPill === 'Driver' && afterAck.noNowSwitchStrip, afterAck);
+  ok('First-run disclosure completes straight to Now: ack persists & matches Settings -> About Terms verbatim, default driver is "Driver", no header disclaimer line or switch strip',
+    !afterAck.hasDialog && afterAck.persistedAck && afterAck.aboutText.includes(discModal.modalText) && !afterAck.oldHeaderLine && afterAck.settingsPill === 'Driver' && afterAck.noNowSwitchStrip, afterAck);
 
   // Reload with persisted ack: intro appears (zero PIN/picker), tap-skip lands straight on Now with no disclosure popup.
   await p.reload({ waitUntil: 'load' });

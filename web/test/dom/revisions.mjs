@@ -652,18 +652,20 @@ await pin('L1. header planning-only disclaimer line is absent on Now, Log, Plan,
   }
   return true;
 });
-await pin('D1. fresh state (disclaimerAcked false): startup pop-up renders verbatim About disclaimer and single "Understood — don\'t show again" button', async () => {
+await pin('D1. fresh state (disclaimerAcked false): startup pop-up renders approved Section A disclosure and single "Understood" button, matching Section B in About', async () => {
   await seed({ tab: 'now', disclaimerAcked: false, segments: [], current: null });
   const dlg = all((n) => n.attributes?.role === 'dialog' && n.attributes?.['aria-labelledby'] === 'disclaimer-title')[0];
   if (!dlg) return 'missing startup disclaimer dialog';
   const morePg = settingsRoom();
-  const aboutP = all((n) => n.localName === 'p' && /Clock 14 — HOS What-If Planner\./.test(n.textContent), morePg)[0];
+  const termsEl = all((n) => n.attributes?.['data-terms-of-use'] === '1', morePg)[0];
   const modalP = all((n) => n.localName === 'p', dlg)[0];
   const btns = all((n) => n.localName === 'button', dlg);
-  if (!aboutP || !modalP) return 'missing About or modal paragraph';
-  if (modalP.textContent !== aboutP.textContent) return `modal text differs from About: ${modalP.textContent}`;
+  if (!termsEl || !modalP) return 'missing About Terms of Use or modal paragraph';
+  if (!termsEl.textContent.includes(modalP.textContent)) return `modal opening text missing from About Terms: ${modalP.textContent}`;
+  if (!termsEl.textContent.includes('LICENSORS, AND AFFILIATES FOR ALL CLAIMS')) return 'Terms §6 ¶2 missing approved "LICENSORS, AND AFFILIATES FOR ALL CLAIMS"';
+  if (termsEl.textContent.includes('LICENSORS, OR AFFILIATES FOR ALL CLAIMS')) return 'Terms §6 ¶2 still has wrong "OR AFFILIATES FOR ALL CLAIMS"';
   if (btns.length !== 1) return `expected exactly 1 button in disclaimer modal, got ${btns.length}`;
-  if (btns[0].textContent.trim() !== "Understood — don't show again") return `wrong button label: ${btns[0].textContent}`;
+  if (btns[0].textContent.trim() !== 'Understood') return `wrong button label: ${btns[0].textContent}`;
   return true;
 });
 await pin('D2. tapping "Understood — don\'t show again" dismisses pop-up, persists disclaimerAcked=true, and re-render shows no pop-up', async () => {

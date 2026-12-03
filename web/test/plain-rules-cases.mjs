@@ -9,5 +9,5 @@ export const newPlainRules = [
   { id: 'paper-logs', title: 'When you can use paper logs', keyword: 'glider' },
   { id: 'agricultural', title: 'The agricultural hauling exemption', keyword: 'sales barn' },
   { id: 'utility-service', title: 'The utility service vehicle exemption', keyword: 'broadband' },
-  { id: 'detention', title: 'Waiting at a shipper or receiver', keyword: 'detention' },
+  { id: 'detention', title: 'Waiting at a shipper or receiver', keyword: 'layover' },
 ];

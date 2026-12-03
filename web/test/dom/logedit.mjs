@@ -526,7 +526,10 @@ await pin('F1. copy: the new surfaces name no person and carry no officer / insp
   await seed(day()); fire(liveRow(), 'click'); await sleep(50); copy += sheetText();
   openSheet({ kind: 'add', step: 'check', draft: { status: 'SB', start: T - 400, len: 200 } }); await sleep(50); copy += sheetText();
   openSheet({ kind: 'since' }); await sleep(50); await type('Start time', hh_mm(T - 400)); copy += sheetText();
-  setState({ tab: 'now' }); openSheet(null); await sleep(50); copy += text();
+  setState({ tab: 'now' }); openSheet(null); await sleep(50);
+  let nowText = text();
+  for (const n of all((el) => el.attributes?.['data-terms-of-use'] === '1')) nowText = nowText.replace(n.textContent, '');
+  copy += nowText;
   const bad = copy.match(/officer|inspect|proof|prove|audit|\bDOT\b|lorico|estrellado/i);
   return !bad || 'found: ' + bad[0];
 });

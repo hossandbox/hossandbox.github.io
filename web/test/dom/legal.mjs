@@ -74,7 +74,7 @@ const fire = (node, type, extra = {}) => {
   }
 };
 
-const ADVISORY = "Rule check only — not legal advice. Your carrier's policy can be stricter than FMCSA. Log and annotate on your carrier ELD.";
+const ADVISORY = "US interstate property-carrying rule check only — not legal advice. Your carrier's policy can be stricter than FMCSA. Log and annotate on your carrier ELD.";
 const cfgChi = { ...S.INITIAL_STATE.config, cycle: '70/8', dayStartHour: 0, dayStartMinute: 0, timeZone: 'America/Chicago', shortHaul: false };
 const chi = (d, h0, m0 = 0) => E.localToMinute(2026, 11, d, h0, 'America/Chicago') + m0;
 
@@ -213,7 +213,8 @@ await pin('LG1. Adverse Driving YES: §395.1(b)(1), editable ELD template, advis
   if (!opened) return 'Could not open Can I Legally Use It? from Plan hub';
   await pickTree('adverse');
   await tapAns('yes'); // Unknown before duty day / qualifying rest & before dispatch
-  const rm = await tapAns('yes'); // Genuinely unforeseeable
+  await tapAns('yes'); // Genuinely unforeseeable
+  const rm = await tapAns('yes'); // Causation: run fit normal 11/14 without that delay
   const v = readVerdict(rm);
   if (!v) return 'No verdict rendered after Adverse YES path';
 
@@ -268,6 +269,14 @@ await pin('LG2. Adverse Driving NO paths: Q1=NO (§395.2 duty-day/qualifying-res
   const v2 = readVerdict(rmNo2);
   const qLeft2 = all((n) => n.attributes?.['data-legal-question'] === '1', rmNo2).length;
 
+  // Restart -> Path C: Q1 = YES, Q2 = YES, Q3 = NO (causation) -> immediate terminal NO
+  fire(all((n) => n.attributes?.['data-legal-restart'] === '1', rmNo2)[0], 'click'); await sleep(40);
+  await tapAns('yes');
+  await tapAns('yes');
+  const rmNo3 = await tapAns('no');
+  const v3 = readVerdict(rmNo3);
+  const qLeft3 = all((n) => n.attributes?.['data-legal-question'] === '1', rmNo3).length;
+
   const q1AnchorOk = /most recent of:\s*starting this duty day,\s*or ending your last qualifying rest/i.test(q1Text)
     && /dispatch/i.test(q1Text)
     && /10-hr/i.test(q1Detail) && /7-hr sleeper/i.test(q1Detail) && /2-hr split/i.test(q1Detail) && /30-min break does NOT count/i.test(q1Detail)
@@ -275,10 +284,11 @@ await pin('LG2. Adverse Driving NO paths: Q1=NO (§395.2 duty-day/qualifying-res
 
   const ok = q1AnchorOk
     && !!v1 && v1.result === 'NO' && qLeft1 === 0 && /395\.1\(b\)\(1\)/.test(v1.cite)
-    && /395\.2/.test(v1.cite) && /most recent/i.test(v1.explain) && /duty day/i.test(v1.explain) && /qualifying rest/i.test(v1.explain) && /30-min break/i.test(v1.explain)
+    && /395\.2/.test(v1.cite) && /FAQ Q11/i.test(v1.explain) && /duty-day|duty day/i.test(v1.explain) && /qualifying rest/i.test(v1.explain) && /30-min break/i.test(v1.explain)
     && v1.adv === ADVISORY && !v1.preview && !v1.annotation
-    && !!v2 && v2.result === 'NO' && qLeft2 === 0 && /395\.1\(b\)\(1\)/.test(v2.cite) && /rush hour|forecasted|full truck stop/i.test(v2.explain) && v2.adv === ADVISORY && !v2.preview;
-  return ok || JSON.stringify({ q1AnchorOk, q1Text, q1Detail, v1: v1 && { result: v1.result, cite: v1.cite, explain: v1.explain, qLeft1 }, v2: v2 && { result: v2.result, cite: v2.cite, explain: v2.explain, qLeft2 } });
+    && !!v2 && v2.result === 'NO' && qLeft2 === 0 && /395\.1\(b\)\(1\)/.test(v2.cite) && /rush hour|forecasted|full truck stop/i.test(v2.explain) && v2.adv === ADVISORY && !v2.preview
+    && !!v3 && v3.result === 'NO' && qLeft3 === 0 && /395\.1\(b\)\(1\)/.test(v3.cite) && /fit normal 11-hr\/14-hr limits/i.test(v3.explain) && v3.adv === ADVISORY && !v3.preview;
+  return ok || JSON.stringify({ q1AnchorOk, q1Text, q1Detail, v1: v1 && { result: v1.result, cite: v1.cite, explain: v1.explain, qLeft1 }, v2: v2 && { result: v2.result, cite: v2.cite, explain: v2.explain, qLeft2 }, v3: v3 && { result: v3.result, explain: v3.explain, qLeft3 } });
 });
 
 /* ---------------- LG3: Personal Conveyance YES + Sign label VERIFY CARRIER POLICY + 2018 rest condition + N6 ---------------- */
@@ -296,8 +306,10 @@ await pin('LG3. Personal Conveyance YES: Sign label itself carries VERIFY CARRIE
     && v.verifyCarrier === true
     && /VERIFY CARRIER POLICY/.test(v.signLabel)
     && /disable Personal Conveyance|disable PC/i.test(v.carrierWarn)
-    && /full required off-duty rest/i.test(v.reminder)
-    && /before driving on duty again/i.test(v.reminder)
+    && /Allowed under FMCSA guidance/i.test(v.headline)
+    && /Select PC on your ELD before moving/i.test(v.reminder)
+    && /full required rest/i.test(v.reminder)
+    && /before driving on duty/i.test(v.reminder)
     && /FMCSA 2018 PC Guidance/i.test(v.cite)
     && /\[shipper\/receiver\]/.test(v.annotation)
     && /nearest safe parking/i.test(v.annotation)
@@ -352,9 +364,13 @@ await pin('LG5. Yard Move YES: §395.28, standing reminder that YM is ON duty (b
 
   const ok = v.tree === 'yard'
     && v.result === 'YES'
-    && /395\.28/.test(v.cite)
-    && /Yard Move is ON duty/i.test(v.reminder)
-    && /14-hr/i.test(v.reminder) && /70-hr/i.test(v.reminder) && /11-hr/i.test(v.reminder)
+    && v.verifyCarrier === true
+    && /VERIFY CARRIER POLICY/.test(v.signLabel)
+    && /395\.28/.test(v.cite) && /FMCSA yard-move guidance/i.test(v.cite)
+    && /VERIFY CARRIER POLICY/i.test(v.carrierWarn)
+    && /Select Yard Move on your ELD BEFORE moving/i.test(v.reminder)
+    && /ON duty/i.test(v.reminder)
+    && /14-hr/i.test(v.reminder) && /60\/70-hr/i.test(v.reminder) && /11-hr/i.test(v.reminder)
     && /395\.28/.test(v.annotation)
     && v.preview === null
     && /not an engine calculation/i.test(v.guidance)
@@ -515,8 +531,8 @@ await pin('LG9. Safe Haven (§397.5 explosives-only) static card from tool home,
     && timeInputsHome === 0 && timeInputsSh === 0
     && !!vSh && vSh.tree === 'safehaven' && vSh.result === 'NO'
     && /397\.5/.test(vSh.cite)
-    && /Class 1\.1, 1\.2, and 1\.3 explosives/i.test(vSh.explain)
-    && /general freight/i.test(vSh.explain)
+    && /Division 1\.1, 1\.2, or 1\.3 explosives/i.test(vSh.explain)
+    && /for any load/i.test(vSh.explain)
     && vSh.adv === ADVISORY
     && closedClean
     && extraKeys.length === 0;
@@ -588,7 +604,7 @@ await pin('LG10. Engine preview honesty: direct evaluate() parity on drive-bound
 /* ---------------- LG11: F1 — Every ELD annotation template <= 60 chars, ASCII, contains "[" placeholder ---------------- */
 await pin('LG11. F1 ELD annotation templates: all four YES annotations <= 60 chars, ASCII-only, contain "[" placeholder, PC uses [shipper/receiver], copy button labels template', async () => {
   const cases = [
-    ['adverse', ['yes', 'yes']],
+    ['adverse', ['yes', 'yes', 'yes']],
     ['pc', ['yes', 'yes']],
     ['yard', ['yes', 'yes']],
     ['sixteen', ['yes', 'yes', 'yes']],
@@ -615,15 +631,14 @@ await pin('LG11. F1 ELD annotation templates: all four YES annotations <= 60 cha
   return allOk || JSON.stringify(report);
 });
 
-/* ---------------- LG12: F3 — Opus probes P1 & P2 cross-exception stacking honesty ---------------- */
-await pin('LG12. F3 cross-exception preview (P1 sixteen+Adverse on, P2 adverse+16h on): honest Before label, stacking warnbox, non-contradictory verdict copy, numbers preserved vs evaluate()', async () => {
+/* ---------------- LG12: F-01 cross-exception do-not-stack cap at 16h (P1 sixteen+Adverse on, P2 adverse+16h on) ---------------- */
+await pin('LG12. F-01 cross-exception preview (P1 sixteen+Adverse on, P2 adverse+16h on): capped at 16h (never 18h), do-not-stack warnbox, no carrier authorization claim', async () => {
   const evBase = E.evaluate(FIXTURE_SEGS, { asOf: NOW_0300, config: cfgChi });
   const key = evBase.shift.exceptionKey;
 
-  // P1: kind=sixteen while cfg.adverseShifts=[currentKey] is already active
+  // P1: kind=sixteen while cfg.adverseShifts=[currentKey] is already active -> stays capped at 16h (evP1Before)
   const cfgP1 = { ...cfgChi, adverseShifts: [key] };
   const evP1Before = E.evaluate(FIXTURE_SEGS, { asOf: NOW_0300, config: cfgP1 });
-  const evP1After = E.evaluate(FIXTURE_SEGS, { asOf: NOW_0300, config: { ...cfgP1, sixteenHourShifts: [key] } });
   await seed({ config: cfgP1 });
   await openLegalViaHub();
   await pickTree('sixteen');
@@ -636,21 +651,25 @@ await pin('LG12. F3 cross-exception preview (P1 sixteen+Adverse on, P2 adverse+1
     && vP1.preview.otherException === 'adverse'
     && vP1.preview.beforeLabel === 'Before (Adverse already on)'
     && !/Before \(standard\)/i.test(vP1.preview.beforeLabel)
-    && /NOT confirmed to allow an 18-hr window/i.test(vP1.preview.stackWarn)
-    && /check with your carrier/i.test(vP1.preview.stackWarn)
+    && /do NOT stack/i.test(vP1.preview.stackWarn)
+    && /caps the extended window at 16h/i.test(vP1.preview.stackWarn)
+    && /no carrier can authorize/i.test(vP1.preview.stackWarn)
+    && !/check with your carrier/i.test(vP1.preview.stackWarn)
     && vP1.preview.beforeMustStop === evP1Before.mustStopBy
-    && vP1.preview.afterMustStop === evP1After.mustStopBy
-    && !/14 hours to 16 hours|14h → 16h|extends to 16 hours/i.test(vP1.explain)
-    && !/extends to 16 hours/i.test(vP1.reminder)
-    && /16h → 18h/.test(vP1.explain);
+    && vP1.preview.afterMustStop === evP1Before.mustStopBy
+    && vP1.preview.afterWindowEnd === vP1.preview.beforeWindowEnd
+    && /does NOT stack/i.test(vP1.explain)
+    && /do NOT stack past 16 hours/i.test(vP1.reminder)
+    && !/16h → 18h|check with your carrier/i.test(vP1.explain);
 
-  // P2: kind=adverse while cfg.sixteenHourShifts=[currentKey] is already active
+  // P2: kind=adverse while cfg.sixteenHourShifts=[currentKey] is already active -> Adverse 13h/16h (capped at 16h, never 18h)
   const cfgP2 = { ...cfgChi, sixteenHourShifts: [key] };
   const evP2Before = E.evaluate(FIXTURE_SEGS, { asOf: NOW_0300, config: cfgP2 });
-  const evP2After = E.evaluate(FIXTURE_SEGS, { asOf: NOW_0300, config: { ...cfgP2, adverseShifts: [key] } });
+  const evP2Capped = E.evaluate(FIXTURE_SEGS, { asOf: NOW_0300, config: { ...cfgChi, adverseShifts: [key] } });
   await seed({ config: cfgP2 });
   await openLegalViaHub();
   await pickTree('adverse');
+  await tapAns('yes');
   await tapAns('yes');
   const rmP2 = await tapAns('yes');
   const vP2 = readVerdict(rmP2);
@@ -659,12 +678,15 @@ await pin('LG12. F3 cross-exception preview (P1 sixteen+Adverse on, P2 adverse+1
     && vP2.preview.otherException === 'sixteen'
     && vP2.preview.beforeLabel === 'Before (16-hr day already on)'
     && !/Before \(standard\)/i.test(vP2.preview.beforeLabel)
-    && /NOT confirmed to allow an 18-hr window/i.test(vP2.preview.stackWarn)
-    && /check with your carrier/i.test(vP2.preview.stackWarn)
+    && /do NOT stack/i.test(vP2.preview.stackWarn)
+    && /caps the extended window at 16h/i.test(vP2.preview.stackWarn)
+    && /no carrier can authorize/i.test(vP2.preview.stackWarn)
+    && !/check with your carrier/i.test(vP2.preview.stackWarn)
     && vP2.preview.beforeMustStop === evP2Before.mustStopBy
-    && vP2.preview.afterMustStop === evP2After.mustStopBy
-    && !/14h → 16h/.test(vP2.explain)
-    && /16h → 18h/.test(vP2.explain);
+    && vP2.preview.afterMustStop === evP2Capped.mustStopBy
+    && vP2.preview.afterWindowEnd === vP2.preview.beforeWindowEnd
+    && /does NOT stack/i.test(vP2.explain)
+    && !/16h → 18h|check with your carrier/i.test(vP2.explain);
 
   return (p1Ok && p2Ok) || JSON.stringify({
     p1Ok, p2Ok,
@@ -690,6 +712,7 @@ await pin('LG13. F4 expired-window probe (P9): 17h on-duty adverse preview emits
   });
   await openLegalViaHub();
   await pickTree('adverse');
+  await tapAns('yes');
   await tapAns('yes');
   const rm = await tapAns('yes');
   const v = readVerdict(rm);
@@ -737,6 +760,7 @@ await pin('LG14. NF1 probe NEW-A: toggled-but-ineligible 16-hr day keeps Before 
   });
   await openLegalViaHub();
   await pickTree('adverse');
+  await tapAns('yes');
   await tapAns('yes');
   const rm = await tapAns('yes');
   const v = readVerdict(rm);

@@ -419,15 +419,21 @@ await pin('F1. touch floors (patch 6): every new control rides a class whose rul
 });
 // D6 (audit-fix): drive SinceSheet's refusal, absorb warning, and applied confirmation via ClockPick's "Start time" picker instead of the removed minutes-ago box.
 await pin('F2. copy: the new surfaces carry no officer / inspection / "proof" language and name no person', async () => {
+  const nonTermsText = () => {
+    const terms = all((n) => n.attributes?.['data-terms-of-use'] === '1').map((n) => n.textContent);
+    let t = text();
+    for (const s of terms) t = t.replace(s, '');
+    return t;
+  };
   let copy = '';
-  await seed(fieldDay()); copy += text();
-  openSheet({ kind: 'since' }); await sleep(60); copy += text();
-  await type('Start time', hhmm(T + 3)); copy += text();
-  await type('Start time', hhmm(T - 300)); copy += text();
-  await type('Start time', hhmm(T - 27)); await click(/^Set start to /); copy += text();
-  await seed(drivingDay()); openSheet({ kind: 'status' }); await sleep(60); copy += text();
-  await type('Started this many minutes ago', '7.5'); copy += text();
-  await type('Started this many minutes ago', '300'); copy += text();
+  await seed(fieldDay()); copy += nonTermsText();
+  openSheet({ kind: 'since' }); await sleep(60); copy += nonTermsText();
+  await type('Start time', hhmm(T + 3)); copy += nonTermsText();
+  await type('Start time', hhmm(T - 300)); copy += nonTermsText();
+  await type('Start time', hhmm(T - 27)); await click(/^Set start to /); copy += nonTermsText();
+  await seed(drivingDay()); openSheet({ kind: 'status' }); await sleep(60); copy += nonTermsText();
+  await type('Started this many minutes ago', '7.5'); copy += nonTermsText();
+  await type('Started this many minutes ago', '300'); copy += nonTermsText();
   for (const p of ['none', 'same', 'future', 'erase', 'overlap', 'invalid']) copy += ' ' + A.adjustStartProblemText(p, getState(), T);
   const bad = copy.match(/officer|inspect|proof|prove|audit|\bDOT\b|lorico|estrellado/i);
   return !bad || 'found: ' + bad[0];

@@ -339,7 +339,7 @@ await pin('ST2. dial on launch: saved timeline cold-boots on Dial, in-session Ti
   reloadVaultFromStorage();
   await remount();
   await clickNode(all((n) => n.attributes?.['data-launch-intro'] === '1')[0], 30);
-  const discBtn = all((n) => n.localName === 'button' && /Understood — don't show again/.test(n.textContent))[0];
+  const discBtn = all((n) => n.localName === 'button' && /^Understood$/.test(n.textContent.trim()))[0];
   await clickNode(discBtn, 250);
   const freshInstallDialOk = getState().nowCard === 'dial' && hasDial() && !hasTaxis();
 

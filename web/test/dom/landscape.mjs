@@ -498,7 +498,7 @@ await pin('LS4. walkthrough sample ends on Skip/Done & cold reload, Plan uses re
   await remount();
 
   await clickNode(all((n) => n.attributes?.['data-launch-intro'] === '1')[0], 30);
-  const discBtn = all((n) => n.localName === 'button' && /Understood — don't show again/.test(n.textContent))[0];
+  const discBtn = all((n) => n.localName === 'button' && /^Understood$/.test(n.textContent.trim()))[0];
   await clickNode(discBtn, 250);
 
   const wt1 = all((n) => n.attributes?.['data-walkthrough'] === '1')[0];
@@ -563,7 +563,7 @@ await pin('LS4. walkthrough sample ends on Skip/Done & cold reload, Plan uses re
   reloadVaultFromStorage();
   await remount();
   await clickNode(all((n) => n.attributes?.['data-launch-intro'] === '1')[0], 30);
-  await clickNode(all((n) => n.localName === 'button' && /Understood — don't show again/.test(n.textContent))[0], 250);
+  await clickNode(all((n) => n.localName === 'button' && /^Understood$/.test(n.textContent.trim()))[0], 250);
   await clickNode(all((n) => n.attributes?.['data-walkthrough-skip'] === '1')[0], 35);
   const skippedGone = all((n) => n.attributes?.['data-walkthrough'] === '1').length === 0
     && getState().walkthroughDone === true;

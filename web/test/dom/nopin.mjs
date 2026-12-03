@@ -147,7 +147,7 @@ await pin('NP1. fresh install reaches Now with NO PIN step, NO picker, NO recove
   if (badAtDisc.length !== 0) return 'unexpected PIN/name/recovery fields at disclosure step';
 
   // Accept disclosure -> lands straight on Now with default profile name "Driver".
-  const acceptBtn = all((n) => n.localName === 'button' && /Understood — don't show again/.test(n.textContent), dlg)[0];
+  const acceptBtn = all((n) => n.localName === 'button' && /^Understood$/.test(n.textContent.trim()), dlg)[0];
   await clickNode(acceptBtn, 250);
 
   const onNow = all((n) => n.localName === 'section' && /\bpage-now\b/.test(n.attributes?.class ?? '') && /\bis-active\b/.test(n.attributes?.class ?? '')).length === 1;

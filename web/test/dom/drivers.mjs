@@ -229,7 +229,7 @@ await pin('DR2. first-run flow: tapping intro skips immediately to one-time "Bef
   await clickNode(intro, 30);
   const introGone = all((n) => n.attributes?.['data-launch-intro'] === '1').length === 0;
   const dlg = all((n) => n.attributes?.role === 'dialog' && n.attributes?.['aria-labelledby'] === 'disclaimer-title')[0];
-  const hasNotice = !!dlg && /Clock 14 — HOS What-If Planner\. It is not an ELD/.test(dlg.textContent);
+  const hasNotice = !!dlg && /Clock 14 is a planning aid only\. It is not an ELD/.test(dlg.textContent);
   const noPinOrRec = all((n) => n.attributes?.['data-pin-pad'] === '1' || n.attributes?.['data-rec-q'] != null || n.attributes?.['data-reg-name'] === '1').length === 0;
   const acceptBtn = all((n) => n.localName === 'button' && /Understood/.test(n.textContent), dlg)[0];
   await clickNode(acceptBtn, 250);
@@ -646,9 +646,10 @@ await pin('DR14. receptionfix Scopes 3 & 4: worksheet PDF rename/header/filename
     && decodeURIComponent(href).includes('Clocks:');
   if (!emailOk) return `email bug report link invalid: ${href}`;
 
-  const scopeEl = all((n) => n.attributes?.['data-scope-line'] === '1', setPg)[0];
-  const scopeOk = scopeEl?.textContent.trim() === 'Clock 14 covers US interstate property-carrying rules (49 CFR 395). No Canada, oilfield, or passenger-carrying rules.';
-  if (!scopeOk) return `wrong About scope line: ${scopeEl?.textContent}`;
+  const termsEl = all((n) => n.attributes?.['data-terms-of-use'] === '1', setPg)[0];
+  const oldScopeEl = all((n) => n.attributes?.['data-scope-line'] === '1', setPg)[0];
+  const scopeOk = !!termsEl && !oldScopeEl && termsEl.textContent.includes('Scope: US interstate property-carrying drivers under federal HOS rules only. Canada, Alaska, Hawaii, oilfield, and passenger-carrying rules are not covered, and state intrastate rules can differ.');
+  if (!scopeOk) return `wrong About Terms/scope block: terms=${!!termsEl} oldScope=${!!oldScopeEl}`;
 
   const pdfBtn = all((n) => n.localName === 'button' && /\bpdf-btn\b/.test(n.attributes?.class ?? ''), setPg)[0];
   if (pdfBtn?.textContent.trim() !== 'Planning worksheet (PDF)') return `PDF button not renamed: ${pdfBtn?.textContent}`;

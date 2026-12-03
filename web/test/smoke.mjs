@@ -864,13 +864,13 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
   setState({ tab: 'now' });
 
   // Startup disclaimer pop-up: shown once when disclaimerAcked is false; header line removed from TopBar.
-  const ABOUT_DISC = "Clock 14 — HOS What-If Planner. It is not an ELD, is not FMCSA-registered, and does not replace your record of duty status. Your official log and your carrier's ELD govern. Rules: 49 CFR 395.1(b)(1), (g), (o), 395.3; FMCSA HOS FAQ (Nov 2020). Property-carrying, US interstate drivers only — no passenger, Canada, Alaska or oilfield rules.";
+  const ABOUT_DISC = "Clock 14 is a planning aid only. It is not an ELD, is not FMCSA-registered, and does not replace your official record of duty status (RODS). Clock 14 is not affiliated with, approved by, or endorsed by FMCSA, DOT, or any government agency.";
   setState({ disclaimerAcked: false, tab: 'now' });
   const dx = out('startup disclaimer');
   if (/class="disclaimer-banner"|class="disclaimer-line"|Planning only — not a log, not an ELD/.test(dx)) throw new Error('disclaimer: TopBar header line and .disclaimer-banner must be absent');
   if (!/role="dialog"[^>]*aria-modal="true"[^>]*aria-labelledby="disclaimer-title"/.test(dx)) throw new Error('disclaimer: startup modal dialog must render when disclaimerAcked is false');
-  if (!dx.includes(ABOUT_DISC.replace(/'/g, '&#39;')) && !dx.includes(ABOUT_DISC)) throw new Error('disclaimer: startup modal must contain verbatim More → About text');
-  if (!/>Understood — don(&#39;|')t show again<\/button>/.test(dx)) throw new Error('disclaimer: startup modal must have "Understood — don\'t show again" button');
+  if (!dx.includes(ABOUT_DISC.replace(/'/g, '&#39;')) && !dx.includes(ABOUT_DISC)) throw new Error('disclaimer: startup modal must contain approved Section A disclosure text');
+  if (!/>Understood<\/button>/.test(dx)) throw new Error('disclaimer: startup modal must have "Understood" button');
   for (const tag of ['header', 'main', 'nav']) {
     if (!new RegExp(`<${tag}[^>]*\\binert\\b`).test(dx)) throw new Error(`disclaimer: <${tag}> must be inert while startup modal is open`);
   }
@@ -1322,7 +1322,7 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
   // Re-aimed (startup disclaimer patch): unacknowledged launch shows the one-time disclaimer pop-up; acked state keeps it hidden.
   setState({ tab: 'now', disclaimerAcked: false });
   const unackedLaunch = out('startup disclaimer unacked');
-  if (!/role="dialog"[^>]*aria-labelledby="disclaimer-title"/.test(unackedLaunch) || !/>Understood — don(&#39;|')t show again<\/button>/.test(unackedLaunch)) throw new Error('the startup disclaimer pop-up must show when disclaimerAcked is false');
+  if (!/role="dialog"[^>]*aria-labelledby="disclaimer-title"/.test(unackedLaunch) || !/>Understood<\/button>/.test(unackedLaunch)) throw new Error('the startup disclaimer pop-up must show when disclaimerAcked is false');
   setState({ nowOverride: null, tab: 'now', disclaimerAcked: true, historyAcknowledged: false, segments: [], current: null });
   console.log('redesign 1 (Now, header, panels, Plan): OK');
 }
@@ -1982,7 +1982,8 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
     current: { status: 'D', since: T - 5 } });
   openSheet({ kind: 'why' });
   let h = out('why/break row');
-  const row = (h.match(/<li[^>]*>(?:(?!<\/li>)[\s\S])*30-minute break(?:(?!<\/li>)[\s\S])*<\/li>/) || [''])[0];
+  const whyUl = (h.match(/<ul class="why">[\s\S]*?<\/ul>/) || [''])[0];
+  const row = (whyUl.match(/<li[^>]*>(?:(?!<\/li>)[\s\S])*30-minute break(?:(?!<\/li>)[\s\S])*<\/li>/) || [''])[0];
   if (!/<small>latest start<\/small>/.test(row)) throw new Error('the break time must say it is the latest START, not a finish');
   if (!/before your driving adds up to 8 hours/.test(row) || !/any time before then/.test(row)) throw new Error('the break text must say it can come any time before 8 hours of driving');
   if (!/on duty without driving/.test(row)) throw new Error('the break text must say on-duty time that is not driving counts');
@@ -2093,7 +2094,7 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
   // 4. the rule, said plainly
   const h20 = breakHint(20, 'ON', 70).join(' '), h40 = breakHint(40, 'OFF', 70).join(' '), h30 = breakHint(30, 'OFF', 60).join(' ');
   if (!/does not satisfy the 30-minute break rule/.test(h20) || !/uses 20m of your 70-hour week/.test(h20)) throw new Error('a short on-duty break: not enough alone, and it costs week hours');
-  if (!/Long enough for the 30-minute break rule/.test(h40) || !/relieved of all work/.test(h40) || !/paid is not part of that test/.test(h40)) throw new Error('an off-duty break: enough, and the off-duty test');
+  if (!/Long enough for the 30-minute break rule/.test(h40) || !/relieved of all duty and responsibility for the truck and load/.test(h40) || !/a paid break can still be off duty/.test(h40)) throw new Error('an off-duty break: enough, and the off-duty test');
   if (/week/.test(h30)) throw new Error('an off-duty break costs no week hours');
   // 5. ...and the rule is what the engine does: 20 min alone does not reset the 8 hours; 20 on + 40 off back to back does; 30 on duty does
   const M = (h) => Math.floor(Date.UTC(2026, 9, 13, 0, 0) / 60000) + Math.round(h * 60);
@@ -2655,8 +2656,8 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
   let h = out('patch 7/startup disclaimer modal');
   if (/class="disclaimer-banner"|class="disclaimer-line"|Planning only — not a log, not an ELD/.test(h)) throw new Error('disclaimer: no .disclaimer-banner or TopBar disclaimer-line may render');
   if (!/role="dialog"[^>]*aria-labelledby="disclaimer-title"/.test(h)) throw new Error('disclaimer: startup modal must render when disclaimerAcked is false');
-  if (!/not FMCSA-registered/.test(h) || !/Your official log and your carrier(&#39;|')s ELD govern\./.test(h) || !/49 CFR 395\.1\(b\)\(1\), \(g\), \(o\), 395\.3/.test(h)) throw new Error('disclaimer: startup modal must contain verbatim About disclaimer copy');
-  if (!/>Understood — don(&#39;|')t show again<\/button>/.test(h)) throw new Error('disclaimer: startup modal must render single acknowledge button');
+  if (!/not FMCSA-registered/.test(h) || !/Your official log and your carrier(&#39;|')s ELD are the official record and always govern\./.test(h) || !/Clock 14 is not legal advice\./.test(h)) throw new Error('disclaimer: startup modal must contain approved Section A disclosure copy');
+  if (!/>Understood<\/button>/.test(h)) throw new Error('disclaimer: startup modal must render single acknowledge button');
   ss({ disclaimerAcked: true });
   h = out('patch 7/startup disclaimer dismissed');
   if (/role="dialog"[^>]*aria-labelledby="disclaimer-title"/.test(h)) throw new Error('disclaimer: startup modal must not render when disclaimerAcked is true');
@@ -2805,13 +2806,13 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
   if (!/REPO = 'hossandbox\/hossandbox\.github\.io'/.test(app)) throw new Error('patch 7.1: the repo path must not move — the repo is not renamed');
   ss({ tab: 'settings', nowOverride: null });
   h = out('patch 7.1/about name');
-  if (!/Clock 14 — HOS What-If Planner\./.test(h)) throw new Error('patch 7.1: About must open with the launch lockup');
+  if (!/Clock 14 — Terms of Use/.test(h)) throw new Error('patch 7.1: About must open with Clock 14 — Terms of Use');
   if (/Your HOS what-if planner\./.test(h)) throw new Error('D18 (audit): the About filler line is retired');
   if (/what-if machine/.test(h)) throw new Error('patch 7.1: the retired "machine" line must not render');
   if (/HOS Sandbox/.test(h)) throw new Error('patch 7.1: no rendered surface may carry the old name');
   ss({ tab: 'now', disclaimerAcked: false });
   h = out('patch 7.1/startup disclaimer name');
-  if (!/Clock 14 — HOS What-If Planner\./.test(h)) throw new Error('patch 7.1: the startup disclaimer must carry the new name');
+  if (!/Clock 14 is a planning aid only\./.test(h)) throw new Error('patch 7.1: the startup disclaimer must carry the new name');
   if (/HOS Sandbox/.test(h)) throw new Error('patch 7.1: the startup disclaimer must not carry the old name');
   ss({ disclaimerAcked: true });
 
@@ -6346,11 +6347,13 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
   const freshNow = pageOut(freshHtml, 'page-now');
   const freshHeader = (freshHtml.match(/<header class="top"[\s\S]*?<\/header>/) || [''])[0];
   const freshModal = (freshHtml.match(/<div class="backdrop"[^>]*role="dialog"[^>]*aria-labelledby="disclaimer-title"[\s\S]*?<\/div><\/div>/) || [''])[0];
-  const aboutCard = (pageOut(freshHtml, 'page-settings').match(/<h2>About<\/h2><p class="small">([\s\S]*?)<\/p>/) || ['', ''])[1];
+  const aboutCard = (pageOut(freshHtml, 'page-settings').match(/<h2>About<\/h2>([\s\S]*?)<\/section>/) || ['', ''])[1];
+  const sharedOpening = 'Clock 14 is a planning aid only. It is not an ELD, is not FMCSA-registered, and does not replace your official record of duty status (RODS). Clock 14 is not affiliated with, approved by, or endorsed by FMCSA, DOT, or any government agency.';
   need(!/disclaimer-banner|disclaimer-line|Planning only — not a log, not an ELD/.test(freshHtml) && !/disclaimer-banner/.test(freshNow), 'disclaimer: no .disclaimer-banner or TopBar disclaimer-line on Now');
   need(!/disclaimer-line|Planning only — not a log, not an ELD/.test(freshHeader), 'disclaimer: TopBar must not render old header disclaimer line');
-  need(!!freshModal && aboutCard.length > 100 && freshModal.includes(aboutCard), 'disclaimer: startup modal must render verbatim More → About text');
-  need((freshModal.match(/<button\b/g) || []).length === 1 && />Understood — don(&#39;|')t show again<\/button>/.test(freshModal), 'disclaimer: startup modal must have exactly one "Understood — don\'t show again" button');
+  need(!!freshModal && aboutCard.includes('data-terms-of-use="1"') && freshModal.includes(sharedOpening) && aboutCard.includes(sharedOpening), 'disclaimer: startup modal (Section A) and Settings → About Terms of Use (Section B) must render verbatim approved text');
+  need(aboutCard.includes('LICENSORS, AND AFFILIATES FOR ALL CLAIMS') && !aboutCard.includes('LICENSORS, OR AFFILIATES FOR ALL CLAIMS') && aboutCard.includes('LICENSORS, OR AFFILIATES BE LIABLE'), 'disclaimer: Terms §6 ¶2 must read "LICENSORS, AND AFFILIATES FOR ALL CLAIMS" (and §6 ¶1 keeps "OR AFFILIATES BE LIABLE")');
+  need((freshModal.match(/<button\b/g) || []).length === 1 && />Understood<\/button>/.test(freshModal), 'disclaimer: startup modal must have exactly one "Understood" button');
   need(/<header[^>]*\binert\b/.test(freshHtml) && /<main[^>]*\binert\b/.test(freshHtml) && /<nav[^>]*\binert\b/.test(freshHtml), 'disclaimer: header/main/nav must be inert while startup modal is up');
   setState({ disclaimerAcked: true });
   const ackedHtml = render(h(App, {}));
@@ -7133,7 +7136,7 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
   ];
   const evBase = E.evaluate(segs, { asOf: now03, config: cfgChi });
   const evAdv = E.evaluate(segs, { asOf: now03, config: { ...cfgChi, adverseShifts: [evBase.shift.exceptionKey] } });
-  const advStep = LG.evaluateLegalTree('adverse', ['yes', 'yes'], { segments: segs, now: now03, config: cfgChi });
+  const advStep = LG.evaluateLegalTree('adverse', ['yes', 'yes', 'yes'], { segments: segs, now: now03, config: cfgChi });
   need(advStep.verdict?.verdict === 'YES' && advStep.verdict.preview?.after.mustStopBy === evAdv.mustStopBy,
     `legal adverse smoke mismatch: mustStop=${advStep.verdict?.preview?.after.mustStopBy} want=${evAdv.mustStopBy}`);
   const pcStep = LG.evaluateLegalTree('pc', ['yes', 'yes']);
@@ -7462,5 +7465,142 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
   }
   S.setState({ tab: 'now', planReturn: 'plan', nowOverride: null, segments: [], tentative: [], current: null, nowCard: 'dial', nowCardAsked: false, drivingView: true, planTrial: { ...S.INITIAL_STATE.planTrial } });
   console.log('planclean (4 driver-job groups, 14 unique entries, flagship order, 11 gated / 3 free SSR parity): OK');
+}
+{
+  // Legalfix round 2 (F-07): Short-haul break exemption ends for the current shift whenever 16-hour Big Day,
+  // Adverse Driving, or >14h elapsed applies — across Now, Timeline, WhySheet, Legal preview, dispatch text,
+  // Miles, and Rollout — while preserving exemption on standard <=14h short-haul shifts and past short-haul days.
+  const S = await import('../src/store.ts');
+  const A = await import('../src/app.tsx');
+  const L = await import('../src/legal.ts');
+  const M = await import('../src/miles.ts');
+  const R = await import('../src/rollout.ts');
+  const E = await import('../../engine/src/index.ts');
+
+  const T0 = Math.floor(Date.UTC(2026, 11, 3, 12, 0) / 60000);
+  const NOW9 = T0 + 10 * 60;
+  const NOW5 = T0 + 6 * 60;
+  const NOW1 = T0 + 2 * 60;
+  const segs9 = [
+    { status: 'OFF', start: T0 - 12 * 60, end: T0 },
+    { status: 'ON', start: T0, end: T0 + 60 },
+    { status: 'D', start: T0 + 60, end: NOW9 },
+  ];
+  const segs5 = [
+    { status: 'OFF', start: T0 - 12 * 60, end: T0 },
+    { status: 'ON', start: T0, end: T0 + 60 },
+    { status: 'D', start: T0 + 60, end: NOW5 },
+  ];
+  const segs1 = [
+    { status: 'OFF', start: T0 - 12 * 60, end: T0 },
+    { status: 'ON', start: T0, end: T0 + 60 },
+    { status: 'D', start: T0 + 60, end: NOW1 },
+  ];
+  const Y0 = T0 - 22 * 60;
+  const segsMulti = [
+    { status: 'OFF', start: Y0 - 12 * 60, end: Y0 },
+    { status: 'ON', start: Y0, end: Y0 + 60 },
+    { status: 'D', start: Y0 + 60, end: Y0 + 10 * 60 },
+    ...segs9,
+  ];
+  const cfgBase = { cycle: '70/8', dayStartHour: 0, dayStartMinute: 0, timeZone: 'America/Chicago', shortHaul: true };
+  const cfgB = { ...cfgBase, sixteenHourShifts: [T0] };
+  const cfgC = { ...cfgBase, adverseShifts: [T0] };
+  const cfgD = { ...cfgBase };
+
+  const evB = S.evaluateLive(segs9, { asOf: NOW9, config: cfgB });
+  const evC = S.evaluateLive(segs9, { asOf: NOW9, config: cfgC });
+  const evD = S.evaluateLive(segs9, { asOf: NOW9, config: cfgD });
+  const evMulti = S.evaluateLive(segsMulti, { asOf: NOW9, config: cfgB });
+  const b30 = (e) => e.violations.filter((v) => v.kind === 'BREAK_30');
+
+  if (!(evB.shift.breakRemaining === 0 && evB.binding === 'BREAK_30' && evB.driveNow === 0 && b30(evB).length === 1)) {
+    throw new Error(`F-07 B failed: breakRem=${evB.shift.breakRemaining} bind=${evB.binding} b30=${b30(evB).length}`);
+  }
+  if (!(evC.shift.breakRemaining === 0 && evC.binding === 'BREAK_30' && evC.driveNow === 0 && b30(evC).length === 1)) {
+    throw new Error(`F-07 C failed: breakRem=${evC.shift.breakRemaining} bind=${evC.binding} b30=${b30(evC).length}`);
+  }
+  if (!(evD.shift.breakRemaining === Infinity && evD.binding === 'DRIVE_11' && evD.driveNow === 120 && b30(evD).length === 0)) {
+    throw new Error(`F-07 D control failed: breakRem=${evD.shift.breakRemaining} bind=${evD.binding} b30=${b30(evD).length}`);
+  }
+  if (!(b30(evMulti).length === 1 && b30(evMulti)[0].start >= T0)) {
+    throw new Error(`F-07 multi-day past-day preservation failed: ${JSON.stringify(b30(evMulti))}`);
+  }
+
+  // SSR render check for Now + Timeline + WhySheet in Scenario B, C, and D
+  const renderNowAndWhy = (cfg, segs, nowAt) => {
+    S.setState({
+      ...S.INITIAL_STATE, tab: 'now', nowOverride: nowAt, drivingView: false,
+      historyAcknowledged: true, disclaimerAcked: true, tzChosen: true, firstRunSimple: false,
+      config: cfg, segments: segs.slice(0, 2), current: { status: 'D', since: T0 + 60 }, nowCard: 'dial',
+    });
+    const nowDial = pageOut(render(h(App, {})), 'page-now');
+    S.setState({ nowCard: 'timeline' });
+    const nowTl = pageOut(render(h(App, {})), 'page-now');
+    A.openSheet({ kind: 'why' });
+    const whyHtml = render(h(App, {}));
+    A.openSheet(null);
+    return { nowDial, nowTl, whyHtml };
+  };
+  for (const [label, cfg] of [['B', cfgB], ['C', cfgC]]) {
+    const { nowDial, nowTl, whyHtml } = renderNowAndWhy(cfg, segs9, NOW9);
+    const meters = (nowDial.match(/<section class="meters"[\s\S]*?<\/section>/) || [''])[0];
+    const whyList = (whyHtml.match(/<ul class="why">[\s\S]*?<\/ul>/) || [''])[0];
+    if (!(/30-min break/.test(meters) && /due now/.test(meters))) {
+      throw new Error(`F-07 ${label}: Now dial meters must show 30-min break due now`);
+    }
+    if (!/30-min break needed/.test(nowTl)) {
+      throw new Error(`F-07 ${label}: Now timeline (out of break) must show 30-min break needed`);
+    }
+    if (!(/30-minute break/.test(whyList) && /395\.3\(a\)\(3\)\(ii\)/.test(whyList))) {
+      throw new Error(`F-07 ${label}: WhySheet must include 30-minute break row`);
+    }
+    // Mid-shift countdown (5h driven): Timeline is in Limits mode and shows 30-min break lane
+    const { nowTl: tl5 } = renderNowAndWhy(cfg, segs5, NOW5);
+    if (!/30-min break due/.test(tl5)) {
+      throw new Error(`F-07 ${label}-5h: Now timeline (limits mode) must show 30-min break lane`);
+    }
+  }
+  {
+    const { nowDial, nowTl, whyHtml } = renderNowAndWhy(cfgD, segs9, NOW9);
+    const meters = (nowDial.match(/<section class="meters"[\s\S]*?<\/section>/) || [''])[0];
+    const whyList = (whyHtml.match(/<ul class="why">[\s\S]*?<\/ul>/) || [''])[0];
+    if (/30-min break/.test(meters) || /30-min break due/.test(nowTl) || /30-minute break/.test(whyList)) {
+      throw new Error('F-07 D control: standard <=14h short-haul must stay break-exempt across Now/Timeline/WhySheet');
+    }
+  }
+
+  // Legal preview, copied dispatch text, Miles, Rollout
+  const p16 = L.previewExceptionClock({ kind: 'sixteen', segments: segs9, now: NOW9, config: cfgD });
+  const pAdv = L.previewExceptionClock({ kind: 'adverse', segments: segs9, now: NOW9, config: cfgD });
+  if (!(p16.before.breakRemaining === Infinity && p16.after.breakRemaining === 0 && p16.after.binding === 'BREAK_30')) {
+    throw new Error(`F-07 legal 16h preview failed: ${JSON.stringify({ b: p16.before, a: p16.after })}`);
+  }
+  if (!(pAdv.before.breakRemaining === Infinity && pAdv.after.breakRemaining === 0 && pAdv.after.binding === 'BREAK_30')) {
+    throw new Error(`F-07 legal adverse preview failed: ${JSON.stringify({ b: pAdv.before, a: pAdv.after })}`);
+  }
+  const againB = E.driveAgainAt(segs9, { asOf: NOW9, config: { ...cfgB, shortHaul: false } }, 'OFF');
+  const shareB = A.shareText(evB, againB);
+  const shareD = A.shareText(evD, null);
+  if (!(shareB.includes('30-min break due') && shareB.includes('395.3(a)(3)(ii)') && againB === NOW9 + 30 && !shareD.includes('30-min break'))) {
+    throw new Error(`F-07 dispatch text failed: B="${shareB}" D="${shareD}"`);
+  }
+  const mBase = { segments: segs5, now: NOW5, milesAlreadyRun: 0, goalMiles: 2500, mph: 60, overheadMinutes: 0, cutoffDow: 4, cutoffHour: 22, cutoffMinuteOfHour: 0 };
+  const mB = M.evaluateMilesLeft({ ...mBase, config: cfgB });
+  const mC = M.evaluateMilesLeft({ ...mBase, config: cfgC });
+  const mD = M.evaluateMilesLeft({ ...mBase, config: cfgD });
+  if (!(mB.days[0].breakOffMinutes === 30 && mC.days[0].breakOffMinutes === 30 && mD.days[0].breakOffMinutes === 0)) {
+    throw new Error(`F-07 Miles planner failed: B=${mB.days[0].breakOffMinutes} C=${mC.days[0].breakOffMinutes} D=${mD.days[0].breakOffMinutes}`);
+  }
+  const rBase = { segments: segs1, now: NOW1, apptDate: '2026-12-03', apptTime: '18:00', apptTimeZone: 'America/Chicago', entryZoneMode: 'terminal', distanceMode: 'hours', miles: 0, mph: 60, driveMinutesDirect: 540, bufferMinutes: 0, dockMinutes: 30, preTripMinutes: 0 };
+  const rB = R.planRollout({ ...rBase, config: cfgB });
+  const rC = R.planRollout({ ...rBase, config: cfgC });
+  const rD = R.planRollout({ ...rBase, config: cfgD });
+  if (!(rB.feasible && rB.breakWindow.required && !rB.breakWindow.exemptShortHaul && rC.feasible && rC.breakWindow.required && !rC.breakWindow.exemptShortHaul && rD.feasible && !rD.breakWindow.required && rD.breakWindow.exemptShortHaul)) {
+    throw new Error(`F-07 Rollout planner failed: B=${JSON.stringify(rB.breakWindow)} C=${JSON.stringify(rC.breakWindow)} D=${JSON.stringify(rD.breakWindow)}`);
+  }
+
+  S.setState({ tab: 'now', planReturn: 'plan', nowOverride: null, segments: [], tentative: [], current: null, nowCard: 'dial', nowCardAsked: false, drivingView: true, config: { ...S.INITIAL_STATE.config } });
+  console.log('legalfix2 (F-07 live-shift break enforcement B/C/D + multi-day + Now/Timeline/WhySheet/Legal/Dispatch/Miles/Rollout): OK');
 }
 console.log('OK');
