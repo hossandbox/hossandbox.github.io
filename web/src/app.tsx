@@ -27,7 +27,7 @@ import {
   driveAgainAt, pruneHistory, planTripAll, carrierDayStart, nextCarrierDayStart, dayLabel, TRIP_STRATEGIES, safeHaven, normalize, restPeriods, LIMITS, type TripStrategy, type Segment, type DutyStatus, type FullEvaluation, type Violation, type TripPlan, type TripInput, type RestPeriod,
 } from '../../engine/src/index.ts';
 import {
-  useStore, setState, useNow, allSegments, loggedSegments, evaluateLive, isCurrentShiftExtendedPast14, isCurrentShiftShortHaulExempt, toInput, fromInput, clock, clockFull, dur, hrs, STATUS_LABEL, STATUS_COLOR, segLabel as storeSegLabel, BREAK_NOTE, exportState, applySegmentEdit, adjustCurrentStart, absorbCurrentStart, placeEntry, dropCurrentPatch, type Absorbed, statusBeingLeft, readMinutesAgo, type AdjustStartProblem, sanitizeBreaks, breakNote, noteFits, MAX_BREAKS, type BreakPreset, isValidTimeZone, listedZone, zoneLabel, zoneShort, zonePair, screenTheme, TIME_ZONES, deviceTz, applyImportedState, draftResets, applyTheme, effectiveTheme, devicePrefersDark, chooseTheme, historyBasis, historyDays, cycleBasis, applyDayPatch, dayPatchOverflow, stamp, meaningfulGaps, statusTap, dayClosePatch, reopenDayPatch, dayCloseFor, dayCloseToday, currentRunStart, joinDisplayRows, applyEldSeed, synthesizeEldSeed, splitEstimateActive, cycleParamsOf, type EldClocks, readEldEntry, driftCheck, planDriftFill, compareDayTotals, loggedDayTotals, DRIFT_NOTE, type DriftComparison, type DriftFillPlan, type DriftDayWindow, type DayTotalsComparison, type DayTotalDiff, ELD_SEED_NOTE, latestLegalDeparture, smallestRestFix, whyLever, DEFAULT_TRIP, DEFAULT_SPLIT, DEFAULT_LOADCHECK, DEFAULT_WEEK_LOAD, DEFAULT_WEEK_PLAN, WEEK_MAX_LOADS, sanitizeWeekPlan, type State, type TripDraft, type SplitDraft, type LoadCheckDraft, type WeekPlanDraft, type WeekLoadDraft, type WeekHomeTarget, type Theme, nowMin, importProblem, INITIAL_STATE, getState, dateable, sanitizeDayCloses, sanitizeConfig, SIM_KEY,
+  useStore, setState, useNow, allSegments, loggedSegments, evaluateLive, isCurrentShiftExtendedPast14, isCurrentShiftShortHaulExempt, plannerConfig, toInput, fromInput, clock, clockFull, dur, hrs, STATUS_LABEL, STATUS_COLOR, segLabel as storeSegLabel, BREAK_NOTE, exportState, applySegmentEdit, adjustCurrentStart, absorbCurrentStart, placeEntry, dropCurrentPatch, type Absorbed, statusBeingLeft, readMinutesAgo, type AdjustStartProblem, sanitizeBreaks, breakNote, noteFits, MAX_BREAKS, type BreakPreset, isValidTimeZone, listedZone, zoneLabel, zoneShort, zonePair, screenTheme, TIME_ZONES, deviceTz, applyImportedState, draftResets, applyTheme, effectiveTheme, devicePrefersDark, chooseTheme, historyBasis, historyDays, cycleBasis, applyDayPatch, dayPatchOverflow, stamp, meaningfulGaps, statusTap, dayClosePatch, reopenDayPatch, dayCloseFor, dayCloseToday, currentRunStart, joinDisplayRows, applyEldSeed, synthesizeEldSeed, splitEstimateActive, cycleParamsOf, type EldClocks, readEldEntry, driftCheck, planDriftFill, compareDayTotals, loggedDayTotals, DRIFT_NOTE, type DriftComparison, type DriftFillPlan, type DriftDayWindow, type DayTotalsComparison, type DayTotalDiff, ELD_SEED_NOTE, latestLegalDeparture, smallestRestFix, whyLever, DEFAULT_TRIP, DEFAULT_SPLIT, DEFAULT_LOADCHECK, DEFAULT_WEEK_LOAD, DEFAULT_WEEK_PLAN, WEEK_MAX_LOADS, sanitizeWeekPlan, sanitizeTrip, sanitizeSplit, sanitizeLoadCheck, sanitizeActiveDriveOdo, sanitizeOdometerSamples, type State, type TripDraft, type SplitDraft, type LoadCheckDraft, type WeekPlanDraft, type WeekLoadDraft, type WeekHomeTarget, type Theme, nowMin, importProblem, INITIAL_STATE, getState, dateable, sanitizeDayCloses, sanitizeConfig, SIM_KEY,
   useActiveDriver, getActiveDriverName, registerSessionHooks, setIntroBypassForTest, setDriverGateBypassForTest, isIntroBypassedForTest, reloadVaultFromStorage, syncActiveUndoRaw,
   getIosInstallNoteDismissed, dismissIosInstallNote,
   parseOdometerInput, calibratedMphFromOdometer, recordOdometerPair,
@@ -405,7 +405,7 @@ const violationLabel: Record<Violation['kind'], string> = {
 };
 
 const REPO = 'hossandbox/hossandbox.github.io';
-export const BUG_REPORT_EMAIL = 'lorico.estrellado@gmail.com';
+export const BUG_REPORT_EMAIL = 'clock14appsupport@gmail.com';
 export const BUG_REPORT_SUBJECT = 'Clock 14 bug report';
 export const BUG_REPORT_MAILTO_MAX = 1800;
 export const BUG_REPORT_EXPORT_LINE = 'Full log copy: Settings → Data → Export — please attach it to this email.';
@@ -837,8 +837,9 @@ export type SheetKind =
   | { kind: 'milestime'; cutoffHour: number; cutoffMinute: number; cutoffDowName: string; homeZoneName: string; homeTimeZone: string; onApply: (hour: number, minute: number) => void }
   // My Week: home-time target, per-load hard appointment, or usual nightly start on the shared clock picker.
   | { kind: 'myweektime'; mode: 'home' | 'appt' | 'usualstart'; title: string; dateStr: string; timeStr: string; entryZoneName: string; entryTimeZone: string; onApply: (date: string, time: string) => void }
-  // A9 (audit): More's two destructive actions confirm in the app's own sheet, not confirm().
+  // A9 (audit) + BUG-11b: Settings destructive actions and backup import confirm in the app's own sheet, not confirm().
   | { kind: 'confirm'; what: 'startover' | 'erase' }
+  | { kind: 'confirm'; what: 'import'; fileName: string; incomingCount: number; onConfirm: () => void; onCancel: () => void }
   // Carrier-day exact start time (HH:MM) picker in Settings, on the shared ClockPick.
   | { kind: 'daystart' }
   // The Log's editor: which step is showing and the entry so far (see "the log editor" below).
@@ -1300,7 +1301,16 @@ export function tapStatus(st: DutyStatus, note?: string, minutesAgo = 0): boolea
  * clock is set; this section holds the reading side: the shape checks a stored
  * snapshot must pass, and useRealClock, which restores it. */
 
-type SimSnap = Pick<State, 'segments' | 'tentative' | 'current' | 'dayCloses' | 'historyAcknowledged' | 'config' | 'seededAt' | 'lastEldCheckAt' | 'tzChosen'> & { weekPlan?: WeekPlanDraft };
+type SimSnap = Pick<State, 'segments' | 'tentative' | 'current' | 'dayCloses' | 'historyAcknowledged' | 'config' | 'seededAt' | 'lastEldCheckAt' | 'tzChosen'> & {
+  weekPlan?: WeekPlanDraft;
+  mph?: number;
+  trip?: TripDraft;
+  split?: SplitDraft;
+  loadCheck?: LoadCheckDraft;
+  activeDriveOdo?: State['activeDriveOdo'];
+  odometerSamples?: State['odometerSamples'];
+  mphBeforeOdo?: State['mphBeforeOdo'];
+};
 const SIM_STATUSES = new Set(['OFF', 'SB', 'D', 'ON']);
 /**
  * A row read back from storage (a sim snapshot, a stored undo) is only trusted when it is
@@ -1349,6 +1359,7 @@ const storedSnapOk = (v: unknown): v is SimSnap => {
  * while the clock is up.
  */
 export function useRealClock() {
+  setOdoPrompt(null);
   setState((cur) => {
     let restore: Partial<State> = {};
     try {
@@ -1373,6 +1384,20 @@ export function useRealClock() {
           restore.weekPlan = snap.record.weekPlan !== undefined
             ? sanitizeWeekPlan(snap.record.weekPlan, DEFAULT_WEEK_PLAN)
             : { ...DEFAULT_WEEK_PLAN, loads: [] };
+          // BUG-09: restore speed, planner drafts, and odometer calibration fields quarantined during sim.
+          if (typeof snap.record.mph === 'number' && Number.isFinite(snap.record.mph)) {
+            restore.mph = Math.min(100, Math.max(5, snap.record.mph));
+          }
+          if (snap.record.trip !== undefined) restore.trip = sanitizeTrip(snap.record.trip, DEFAULT_TRIP);
+          if (snap.record.split !== undefined) restore.split = sanitizeSplit(snap.record.split, DEFAULT_SPLIT);
+          if (snap.record.loadCheck !== undefined) restore.loadCheck = sanitizeLoadCheck(snap.record.loadCheck, DEFAULT_LOADCHECK);
+          if (snap.record.activeDriveOdo !== undefined) restore.activeDriveOdo = sanitizeActiveDriveOdo(snap.record.activeDriveOdo);
+          if (snap.record.odometerSamples !== undefined) restore.odometerSamples = sanitizeOdometerSamples(snap.record.odometerSamples);
+          if (snap.record.mphBeforeOdo !== undefined) {
+            restore.mphBeforeOdo = typeof snap.record.mphBeforeOdo === 'number' && Number.isFinite(snap.record.mphBeforeOdo)
+              ? Math.min(100, Math.max(5, snap.record.mphBeforeOdo))
+              : null;
+          }
         }
       }
     } catch { /* a damaged snapshot is dropped, never fatal */ }
@@ -5961,9 +5986,18 @@ function useMotelPlanner(): boolean {
  * Held outside `store.ts` (store is frozen) in the exact style of the other Plan tools.
  */
 let legalPlannerOpen = false;
+let legalPlannerInitialItem: LegalItemId | null = null;
+let legalReturnToPlainRules = false;
 const legalPlannerSubs = new Set<() => void>();
-export function openLegalPlanner(open = true) {
+export function openLegalPlanner(open = true, opts?: { item?: LegalItemId | null; preserveReturn?: boolean; returnToPlainRules?: boolean }) {
   legalPlannerOpen = open;
+  if (open) {
+    legalPlannerInitialItem = opts?.item ?? null;
+    legalReturnToPlainRules = Boolean(opts?.returnToPlainRules);
+  } else {
+    legalPlannerInitialItem = null;
+    legalReturnToPlainRules = false;
+  }
   if (open && weekPlannerOpen) {
     weekPlannerOpen = false;
     weekPlannerSubs.forEach((f) => f());
@@ -5996,7 +6030,9 @@ export function openLegalPlanner(open = true) {
     myWeekPlannerOpen = false;
     myWeekPlannerSubs.forEach((f) => f());
   }
-  if (open && getState().tab !== 'plan') setState({ tab: 'plan', planReturn: 'plan' });
+  if (open && getState().tab !== 'plan') {
+    setState(opts?.preserveReturn ? { tab: 'plan' } : { tab: 'plan', planReturn: 'plan' });
+  }
   legalPlannerSubs.forEach((f) => f());
 }
 export function isLegalPlannerOpen(): boolean { return legalPlannerOpen; }
@@ -9486,8 +9522,14 @@ function MotelTab({ s, now, onBack }: { s: State; now: number; onBack: () => voi
   const [mphNote, setMphNote] = useState<string | null>(null);
   const [driveMinutesDirect, setDriveMinutesDirect] = useState<number>(initDraft.driveMinutesDirect);
   const [hookMinutes, setHookMinutes] = useState<number>(initDraft.hookMinutes);
-  // Big Day (§395.1(o)) is per-turn only — always starts OFF on fresh entry into the tool.
-  const [bigDay, setBigDay] = useState<boolean>(false);
+  // BUG-05: seed Big Day from an already-active 16-hr exception on the current shift; otherwise start OFF on fresh entry.
+  const initialBigDay = useMemo(() => {
+    try {
+      const evInit = evaluateLive(loggedSegments(s, now), { asOf: now, config: safeRulesConfig(s.config) });
+      return evInit.shift.exceptionKeys.sixteen !== null;
+    } catch { return false; }
+  }, []);
+  const [bigDay, setBigDay] = useState<boolean>(initialBigDay);
   const [copyNote, setCopyNote] = useState('');
 
   // Keep return-leg & hook defaults while the app stays open (module memory; store.ts stays frozen).
@@ -9919,7 +9961,7 @@ function MotelTab({ s, now, onBack }: { s: State; now: number; onBack: () => voi
  * an ELD override. Session-only state; zero new localStorage keys; zero time inputs.
  */
 function LegalTab({ s, now, onBack }: { s: State; now: number; onBack: () => void }) {
-  const [selected, setSelected] = useState<LegalItemId | null>(null);
+  const [selected, setSelected] = useState<LegalItemId | null>(() => legalPlannerInitialItem);
   const [answers, setAnswers] = useState<LegalAnswer[]>([]);
   const [copyNote, setCopyNote] = useState('');
 
@@ -10109,7 +10151,7 @@ function LegalTab({ s, now, onBack }: { s: State; now: number; onBack: () => voi
   if (selected === null) {
     return (
       <>
-        <button class="back" onClick={onBack}><Icon d={I.back} /> Plan</button>
+        <button class="back" onClick={onBack}><Icon d={I.back} /> {legalReturnToPlainRules ? 'Plain Rules' : s.planReturn === 'now' ? 'Now' : 'Plan'}</button>
         <h1 class="screen-title">Can I Legally Use It?</h1>
         <p class="muted small" style="margin:-6px 0 10px">
           3 AM HOS exception sanity check — answer 2–3 quick questions before touching your ELD.
@@ -10866,6 +10908,9 @@ function MilesTab({ s, now, onBack }: { s: State; now: number; onBack: () => voi
               <span class="mono">{fmtHMM(res.netRecapsBeforeCutoffMinutes)}</span> {res.overCycleNowMinutes > 0 ? 'net recaps' : 'recaps'}
               {res.overCycleNowMinutes > 0 ? ` (after ${fmtHMM(res.overCycleNowMinutes)} over cycle)` : ''}
             </span>
+            {!s.config.shortHaul && res.overheadMinutes >= 30 && (
+              <span class="miles-tank-sub" data-miles-break-note="1">Assumes daily overhead includes at least one continuous 30-min non-driving block (shorter scattered stops do not cover the 30-min break).</span>
+            )}
             {res.boundaryDropNote && (
               <span class="miles-tank-sub" data-miles-boundary-note="1">{res.boundaryDropNote}</span>
             )}
@@ -10994,7 +11039,7 @@ function MilesTab({ s, now, onBack }: { s: State; now: number; onBack: () => voi
               <b class="mono">{dur(overheadMinutes)}/day</b>
             </div>
             <p class="muted small" style="margin:0">
-              Pre-trip, fuel, drop/hook, and dock time logged on duty each running day.
+              Pre-trip, fuel, drop/hook, and dock time logged on duty each running day. When 30m or more, assumes at least one continuous 30-minute block covers the 30-min break (scattered stops under 30m do not).
             </p>
             <div class="rollout-chips" role="group" aria-label="Daily overhead presets">
               {MILES_OVERHEAD_PRESETS.map((p) => (
@@ -12309,7 +12354,7 @@ export function defaultApptTime(s: State, now: number): number {
   const departure = now + lc.leaveIn;
   const loadSegs = allSegments(s, now).filter((x) => !x.tentative);
   const input: TripInput = {
-    departure, distanceMiles: lc.miles, mph: s.mph, stops: [], config: safeRulesConfig(s.config),
+    departure, distanceMiles: lc.miles, mph: s.mph, stops: [], config: plannerConfig(loadSegs, now, safeRulesConfig(s.config)),
     ...(lc.leaveIn > 0 ? { untilDeparture: { from: now, status: lc.waitOff ? 'OFF' as DutyStatus : 'ON' as DutyStatus, label: `${lc.waitOff ? 'Off duty' : 'On duty'} until departure` } } : {}),
   };
   const both = planTripAll(loadSegs, input);
@@ -12425,7 +12470,7 @@ function LoadTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
   const loadInput: TripInput = {
     departure, distanceMiles: lc.miles, mph: s.mph,
     stops: lc.dwell ? [{ atMile: lc.miles, minutes: lc.dwell, status: lc.dwellOff ? 'OFF' : 'ON', label: 'Receiver' }] : [],
-    config: s.config,
+    config: plannerConfig(loadSegs, now, safeRulesConfig(s.config)),
     // Waiting to leave is not rest unless he says so: shown as an assumed row, never an unlogged gap.
     ...(lc.leaveIn > 0 ? { untilDeparture: { from: now, status: lc.waitOff ? 'OFF' as DutyStatus : 'ON' as DutyStatus, label: `${lc.waitOff ? 'Off duty' : 'On duty'} until departure` } } : {}),
   };
@@ -12630,7 +12675,7 @@ function LoadTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
         </ul>
       </Card>
       <Card title="How it goes"><PlanCompare both={both} from={now} /></Card>
-      <p class="trust">Assumes {s.mph} mph average, fuel and traffic included — change it under More.</p>
+      <p class="trust">Assumes {s.mph} mph average, fuel and traffic included — change it under Settings.</p>
       <button class="primary wide" onClick={() => setState({ tab: 'now' })}>Done</button>
       <button class="wide" disabled={locked} onClick={() => { clearLoadDraftUndo(); initStock.current = false; setState({ loadCheck: { ...FRESH_LOADCHECK } }); setStep(1); }}>Check another load</button>
       {!locked && <InlineClockOverride s={s} now={now} override={customClocks} onChange={setCustomClocks} toolId="load" />}
@@ -12700,10 +12745,10 @@ function TripTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
   const both = useMemo(() => planTripAll(tripSegs, {
     departure, distanceMiles: d.miles, mph: s.mph, preTripMinutes: d.pre,
     stops: d.stopMin > 0 && d.stopMile > 0 ? [{ atMile: d.stopMile, minutes: d.stopMin, status: d.stopOff ? 'OFF' : 'ON', label: d.stopOff ? 'Stop (off duty)' : 'Stop (on duty)' }] : [],
-    config: s.config,
+    config: plannerConfig(tripSegs, now, safeRulesConfig(s.config), effEv),
     // Never let the wait before departure read as an unlogged gap: say what it is, and show it.
     ...(waiting ? { untilDeparture: { from: now, status: untilStatus, label: `${STATUS_LABEL[untilStatus]} until departure` } } : {}),
-  }), [tripSegs, s.mph, s.config, now, departure, d.miles, d.pre, d.stopMile, d.stopMin, d.stopOff, untilStatus, waiting]);
+  }), [tripSegs, s.mph, s.config, effEv, now, departure, d.miles, d.pre, d.stopMile, d.stopMin, d.stopOff, untilStatus, waiting]);
   const sh = safeHaven(effEv, s.mph);
   const halfMile = Math.max(1, Math.round(d.miles / 2));
 
@@ -12722,7 +12767,7 @@ function TripTab({ s, now, ev }: { s: State; now: number; ev: FullEvaluation }) 
           <Stat label="Hard stop" value={clockFull(effEv.mustStopBy)} sub={bindingLabel(effEv)} />
         </div>
         <table class="cutoffs"><tbody>{sh.cutoffs.map((c) => <tr key={c.bufferMinutes}><td>{c.bufferMinutes} min buffer</td><td>park by <b>{clock(c.by, false)}</b></td><td>≤ {c.miles} mi</td></tr>)}</tbody></table>
-        <p class="muted small">Net speed (fuel, traffic, scales) is what matters — set it under More. Parking after 17:00 fills fast; plan the 60-min line, not the 0.</p>
+        <p class="muted small">Net speed (fuel, traffic, scales) is what matters — set it under Settings. Parking after 17:00 fills fast; plan the 60-min line, not the 0.</p>
       </Card>
       <Card title="Plan a run">
         {/* A7 (taste): reuse the load-check input style (big preset chips + steppers + clock picker)
@@ -13246,6 +13291,29 @@ function SettingsTab({
     // not ours to claim — a silent failure and a success look identical from in here (consumer-review-5).
     setIoNote(`Download requested: ${name} (${s.segments.length} logged segment(s), ${s.tentative.length} what-if row(s)). Check your browser's downloads — the app cannot confirm the file reached your device.`);
   };
+  const commitImport = (fileName: string, d: Partial<State>) => {
+    const cur = getState();
+    const badZone = typeof d.config?.timeZone === 'string' && !isValidTimeZone(d.config.timeZone) ? d.config.timeZone : null;
+    // Say what was replaced, exactly as the bad-zone case does: an imported draft that the app could
+    // not use must not be silently swapped for a default.
+    const resets = draftResets(d, cur);
+    const wasSim = cur.nowOverride !== null;
+    // BUG-11a: clear any simulated-clock quarantine snapshot and exit simulated time as part of the import
+    // so "Use real clock" can never overwrite the imported backup with a pre-sim snapshot.
+    try { localStorage.removeItem(SIM_KEY); } catch { /* ignore */ }
+    setOdoPrompt(null);
+    setState((curState) => {
+      const out = applyImportedState(curState, d);
+      if (out.config) {
+        // A legacy backup exported before dayStartMinute existed has a config object without that key;
+        // store.ts sanitizeConfig spreads cur.config first, which would silently inherit the current minute.
+        const legacyCfg = d.config && typeof d.config === 'object' && !Array.isArray(d.config) && !('dayStartMinute' in d.config);
+        out.config = safeRulesConfig(legacyCfg ? { ...out.config, dayStartMinute: 0 } : out.config);
+      }
+      return { ...out, nowOverride: null };
+    });
+    setIoNote(`Imported ${(d.segments ?? []).length} segment(s) and ${(d.tentative ?? []).length} what-if row(s) from ${fileName}. Settings and the trip scenario came back with them; ${wasSim ? 'switched back to the real clock' : 'a simulated clock does not'}.${badZone ? ` The file's time zone "${badZone}" is not valid, so your home terminal zone stayed ${getState().config.timeZone}.` : ''}${resets.length ? ` Values the app could not use were replaced in ${resets.join(' and ')}.` : ''}`);
+  };
   const importJson = (e: Event) => {
     const input = e.target as HTMLInputElement;
     const f = input.files?.[0];
@@ -13258,25 +13326,19 @@ function SettingsTab({
       if (problem) { setIoNote(`Could not import ${f.name}: ${problem}`); return; }
       const cur = getState();
       const have = cur.segments.length + cur.tentative.length + (cur.current ? 1 : 0);
-      if (have > 0 && !confirm(`Replace your ${cur.segments.length} logged segment(s) and ${cur.tentative.length} what-if row(s) with ${d.segments.length} segment(s) from ${f.name}? This cannot be undone.`)) {
-        setIoNote('Import cancelled. Nothing was changed.');
+      if (have > 0) {
+        // BUG-11b: confirm destructive replacement in the app's own ConfirmSheet instead of native confirm().
+        openSheet({
+          kind: 'confirm',
+          what: 'import',
+          fileName: f.name,
+          incomingCount: (d.segments ?? []).length,
+          onConfirm: () => commitImport(f.name, d),
+          onCancel: () => setIoNote('Import cancelled. Nothing was changed.'),
+        });
         return;
       }
-      const badZone = typeof d.config?.timeZone === 'string' && !isValidTimeZone(d.config.timeZone) ? d.config.timeZone : null;
-      // Say what was replaced, exactly as the bad-zone case does: an imported draft that the app could
-      // not use must not be silently swapped for a default.
-      const resets = draftResets(d, cur);
-      setState((cur) => {
-        const out = applyImportedState(cur, d);
-        if (out.config) {
-          // A legacy backup exported before dayStartMinute existed has a config object without that key;
-          // store.ts sanitizeConfig spreads cur.config first, which would silently inherit the current minute.
-          const legacyCfg = d.config && typeof d.config === 'object' && !Array.isArray(d.config) && !('dayStartMinute' in d.config);
-          out.config = safeRulesConfig(legacyCfg ? { ...out.config, dayStartMinute: 0 } : out.config);
-        }
-        return out;
-      });
-      setIoNote(`Imported ${(d.segments ?? []).length} segment(s) and ${(d.tentative ?? []).length} what-if row(s) from ${f.name}. Settings and the trip scenario came back with them; a simulated clock does not.${badZone ? ` The file's time zone "${badZone}" is not valid, so your home terminal zone stayed ${getState().config.timeZone}.` : ''}${resets.length ? ` Values the app could not use were replaced in ${resets.join(' and ')}.` : ''}`);
+      commitImport(f.name, d);
     }).catch((err) => setIoNote(`Could not read that file: ${err instanceof Error ? err.message : String(err)}`));
   };
   return (
@@ -13388,7 +13450,7 @@ function SettingsTab({
         <Card title="Testing">
           <label>Simulated "now" (testing)<input type="datetime-local" value={s.nowOverride ? toInput(s.nowOverride) : ''} onChange={(e) => { const v = fromInput((e.target as HTMLInputElement).value); if (v === null) useRealClock(); else setState({ nowOverride: v }); }} /></label>
           <button onClick={() => useRealClock()} disabled={!s.nowOverride}>Use real clock</button>
-          <p class="muted small">For trying the app against a made-up time. Anything you change while it is set is thrown away when you go back to the real clock, and alerts never sound while it is set.</p>
+          <p class="muted small">For trying the app against a made-up time. Log and draft changes made while it is set are thrown away when you go back to the real clock (Plan trial runs still count), and alerts never sound while it is set.</p>
         </Card>
       )}
     </div>
@@ -13443,24 +13505,38 @@ function DayStartSheet({ s, closing = false }: { s: State; closing?: boolean }) 
   );
 }
 
-/** A9 (audit): "Erase all data" — everything the app holds on this phone, the way it always did. */
+/** A9 (audit) + BUG-11c: "Erase all data" — clears the log, what-if rows, day closes, and in-progress odometer state while keeping settings. */
 export function eraseAll() {
   try { localStorage.removeItem(SIM_KEY); } catch { /* ignore */ }
-  setState((cur) => ({ segments: [], tentative: [], current: null, nowOverride: null, historyAcknowledged: false, seededAt: null, lastEldCheckAt: null, dayCloses: [], config: { ...cur.config, adverseShifts: [], sixteenHourShifts: [] } }));
+  setOdoPrompt(null);
+  setState((cur) => ({ segments: [], tentative: [], current: null, nowOverride: null, historyAcknowledged: false, seededAt: null, lastEldCheckAt: null, dayCloses: [], activeDriveOdo: null, admittedPlanRuns: undefined, config: { ...cur.config, adverseShifts: [], sixteenHourShifts: [] } }));
 }
 /**
- * A9 (audit): Start over and Erase confirm in the app's own sheet, in plain words — what goes,
- * whether it can come back, and (for Erase) a way to keep a copy first.
+ * A9 (audit) + BUG-11b: Start over, Erase, and Backup Import confirm in the app's own sheet,
+ * in plain words — what goes, whether it can come back, and (for Erase) a way to keep a copy first.
  */
-function ConfirmSheet({ s, now, what, closing = false }: { s: State; now: number; what: 'startover' | 'erase'; closing?: boolean }) {
+function ConfirmSheet({ s, now, sheet, closing = false }: {
+  s: State; now: number;
+  sheet: Extract<SheetKind, { kind: 'confirm' }>;
+  closing?: boolean;
+}) {
   const [note, setNote] = useState<string | null>(null);
-  if (what === 'startover') {
+  if (sheet.what === 'startover') {
     return (
       <Sheet title="Start over?" closing={closing}>
         <p>Your log is replaced with a fresh 10-hour rest ending now ({clock(now)}), and you go on duty from there.</p>
         <p class="muted small">Undo is on the Log until your next change.</p>
         <button class="primary wide" data-first onClick={() => openSheet(null)}>Keep my log</button>
         <button class="danger wide" onClick={() => { startOver(now); openSheet(null); setState({ tab: 'log' }); }}>Start over</button>
+      </Sheet>
+    );
+  }
+  if (sheet.what === 'import') {
+    return (
+      <Sheet title="Replace your log with this backup?" closing={closing}>
+        <p><b>This can't be undone.</b> Replace your {s.segments.length} logged {s.segments.length === 1 ? 'entry' : 'entries'} and {s.tentative.length} what-if {s.tentative.length === 1 ? 'row' : 'rows'} with {sheet.incomingCount} {sheet.incomingCount === 1 ? 'entry' : 'entries'} from {sheet.fileName}?{s.nowOverride !== null ? ' This also switches back to the real clock.' : ''}</p>
+        <button class="primary wide" data-first onClick={() => { sheet.onCancel(); openSheet(null); }}>Keep my log</button>
+        <button class="danger wide" onClick={() => { openSheet(null); sheet.onConfirm(); }}>Replace my log</button>
       </Sheet>
     );
   }
@@ -13533,7 +13609,7 @@ function SpeakAskDialog({ closing = false }: { closing?: boolean }) {
           <button class="primary" onClick={yes}>Yes, say them</button>
           <button onClick={no}>No thanks</button>
         </div>
-        <p class="muted small">You can change this later under More → Driving alerts.</p>
+        <p class="muted small">You can change this later under Settings → Driving alerts.</p>
       </div>
     </div>
   );
@@ -13743,13 +13819,14 @@ export function App() {
       applyGo(go);
     }
   }, [showIntro]);
-  // While the launch intro is up, keep the page theme synced so the first post-intro frame is right.
+  // While the launch intro is up, keep the page theme synced so the first post-intro frame is right,
+  // while keeping browser chrome theme-color #06112e to match the navy intro surface (BUG-14).
   useEffect(() => {
     if (!showIntro) return;
-    applyTheme(effectiveTheme(getState(), devicePrefersDark()));
+    applyTheme(effectiveTheme(getState(), devicePrefersDark()), '#06112e');
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const onFlip = () => applyTheme(effectiveTheme(getState(), devicePrefersDark()));
+    const onFlip = () => applyTheme(effectiveTheme(getState(), devicePrefersDark()), '#06112e');
     mq.addEventListener?.('change', onFlip);
     return () => mq.removeEventListener?.('change', onFlip);
   }, [showIntro]);
@@ -14088,9 +14165,20 @@ function AppShell({ driverName }: { driverName: string }) {
     const nav = createBackNav(window.history, () => {
       const { tab, planReturn } = getState();
       const tool = activePlanToolOf(tab, isWeekPlannerOpen(), isRolloutPlannerOpen(), isRescuePlannerOpen(), isStackPlannerOpen(), isMotelPlannerOpen(), isLegalPlannerOpen(), isFlipPlannerOpen(), isMilesPlannerOpen(), isMyWeekPlannerOpen());
-      return { tab: tool ?? tab, sheet: currentSheet() !== null, fromNow: (tab === 'plainrules' || tab === 'split') && planReturn === 'now' };
+      const activeTool = tool ?? tab;
+      return {
+        tab: activeTool,
+        sheet: currentSheet() !== null,
+        fromNow: (activeTool === 'plainrules' || activeTool === 'split' || activeTool === 'load' || activeTool === 'recap' || activeTool === 'legal') && planReturn === 'now',
+      };
     },
-      { closeSheet: sheetBack, goTo: (tab) => { if (getState().tab === 'settings' && tab === 'now') { setState({ tab: settingsReturnTab.current }); return; } openMyWeekPlanner(false); openWeekPlanner(false); openRolloutPlanner(false); openRescuePlanner(false); openStackPlanner(false); openMotelPlanner(false); openLegalPlanner(false); openFlipPlanner(false); openMilesPlanner(false); setState({ tab }); } });
+      { closeSheet: sheetBack, goTo: (tab) => {
+        if (getState().tab === 'settings' && tab === 'now') { setState({ tab: settingsReturnTab.current }); return; }
+        if (isRolloutPlannerOpen() && rolloutReturnToMyWeek) { openRolloutPlanner(false); openMyWeekPlanner(true); return; }
+        if (isRescuePlannerOpen() && rescueReturnToMyWeek) { openRescuePlanner(false); openMyWeekPlanner(true); return; }
+        if (isLegalPlannerOpen() && legalReturnToPlainRules) { openLegalPlanner(false); setState({ tab: 'plainrules' }); return; }
+        openMyWeekPlanner(false); openWeekPlanner(false); openRolloutPlanner(false); openRescuePlanner(false); openStackPlanner(false); openMotelPlanner(false); openLegalPlanner(false); openFlipPlanner(false); openMilesPlanner(false); setState({ tab });
+      } });
     backNav = nav;
     const f = () => nav.onPop();
     window.addEventListener('popstate', f);
@@ -14122,7 +14210,7 @@ function AppShell({ driverName }: { driverName: string }) {
   const returnLabel = settingsOriginPanel === 'plan' ? 'Plan' : settingsOriginPanel === 'log' ? 'Log' : 'Now';
   // The two global notices, defined once and ridden at the top of every strip page.
   const warnbox = s.nowOverride !== null ? (
-    <p class="warnbox"><b>Simulated clock.</b> Every time on screen is worked out for {clock(now)} — a made-up time set under More → Testing, not the real time. Anything you change while it is up is thrown away when you go back to the real clock. <button class="mini" onClick={() => useRealClock()}>Use real clock</button></p>
+    <p class="warnbox"><b>Simulated clock.</b> Every time on screen is worked out for {clock(now)} — a made-up time set under Settings → Testing, not the real time. Log and draft changes made while it is up are thrown away when you go back to the real clock (Plan trial runs still count). <button class="mini" onClick={() => useRealClock()}>Use real clock</button></p>
   ) : null;
   const themeNoticeCard = s.themeNotice ? (
     <div class="card warn">
@@ -14298,7 +14386,7 @@ function AppShell({ driverName }: { driverName: string }) {
       case 'myweektime': inner = <MyWeekTimeSheet key={mk} k={sh} now={now} closing={sheetClosing} />; break;
       case 'edit':
       case 'add': inner = <EditorSheet key={mk} k={sh} s={s} now={now} closing={sheetClosing} morphOrigin={displayedSheet.morph} />; break;
-      case 'confirm': inner = <ConfirmSheet key={mk} s={s} now={now} what={sh.what} closing={sheetClosing} />; break;
+      case 'confirm': inner = <ConfirmSheet key={mk} s={s} now={now} sheet={sh} closing={sheetClosing} />; break;
       case 'daystart': inner = <DayStartSheet key={mk} s={s} closing={sheetClosing} />; break;
     }
     return <SheetMotionCtx.Provider value={{ closing: sheetClosing, morphOrigin: displayedSheet.morph }}>{inner}</SheetMotionCtx.Provider>;
@@ -14381,7 +14469,7 @@ function AppShell({ driverName }: { driverName: string }) {
           <>
             {displayedTool.tool !== 'plainrules' && <>{warnbox}{themeNoticeCard}<Notices ev={planEv} now={now} s={s} /></>}
             <TabBoundary key={`${displayedTool.tool}-${displayedTool.epoch}`} tab={displayedTool.tool}>
-              <PlanAccess key={`${displayedTool.tool}-${displayedTool.epoch}`} s={s} free={['split', 'legal', 'history', 'plainrules'].includes(displayedTool.tool)}
+              <PlanAccess key={`${displayedTool.tool}-${displayedTool.epoch}`} s={s} tool={displayedTool.tool} free={['split', 'legal', 'history', 'plainrules'].includes(displayedTool.tool)}
                 savedResult={displayedTool.tool === 'load' ? s.loadCheck.answered : undefined}
                 onBack={() => { openMyWeekPlanner(false); openWeekPlanner(false); openRolloutPlanner(false); openRescuePlanner(false); openStackPlanner(false); openMotelPlanner(false); openLegalPlanner(false); openFlipPlanner(false); openMilesPlanner(false); setState({ tab: 'plan' }); }}>
               {displayedTool.tool === 'myweek' && <MyWeekTab s={s} now={now} active={inPlanTool && myWeekOpen} onBack={() => openMyWeekPlanner(false)} />}
@@ -14390,12 +14478,20 @@ function AppShell({ driverName }: { driverName: string }) {
               {displayedTool.tool === 'rescue' && <RescueTab s={s} now={now} onBack={() => { const ret = rescueReturnToMyWeek; openRescuePlanner(false); if (ret) openMyWeekPlanner(true); }} />}
               {displayedTool.tool === 'stack' && <StackTab s={s} now={now} onBack={() => openStackPlanner(false)} />}
               {displayedTool.tool === 'motel' && <MotelTab s={s} now={now} onBack={() => openMotelPlanner(false)} />}
-              {displayedTool.tool === 'legal' && <LegalTab s={s} now={now} onBack={() => openLegalPlanner(false)} />}
+              {displayedTool.tool === 'legal' && <LegalTab s={s} now={now} onBack={() => { const retPlain = legalReturnToPlainRules; const ret = getState().planReturn; openLegalPlanner(false); if (retPlain) setState({ tab: 'plainrules' }); else if (ret === 'now') setState({ tab: 'now' }); }} />}
               {displayedTool.tool === 'plainrules' && <>
                 <BackToPlan s={s} />
-                <PlainRules onTry={(tool) => {
+                <PlainRules onTry={(tool, ruleId) => {
                   if (tool === 'split') setState({ tab: 'split' });
-                  else openLegalPlanner(true);
+                  else {
+                    const map: Record<string, LegalItemId> = {
+                      adverse: 'adverse',
+                      'personal-conveyance': 'pc',
+                      'yard-move': 'yard',
+                      'sixteen-hour': 'sixteen',
+                    };
+                    openLegalPlanner(true, { item: map[ruleId] ?? null, preserveReturn: true, returnToPlainRules: true });
+                  }
                 }} />
               </>}
               {displayedTool.tool === 'flip' && <FlipTab s={s} now={now} onBack={() => openFlipPlanner(false)} />}

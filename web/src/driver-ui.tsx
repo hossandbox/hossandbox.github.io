@@ -64,7 +64,7 @@ export function TermsOfUse() {
   return (
     <div class="terms-of-use small" data-terms-of-use="1">
       <h3>Clock 14 — Terms of Use</h3>
-      <p><b>Effective Date:</b> [Insert Release Date]</p>
+      <p><b>Effective Date:</b> December 3, 2026</p>
       <p>By accessing or using Clock 14, you agree to these Terms of Use. If you do not agree to these Terms of Use, do not use Clock 14.</p>
 
       <h4>1. Planning Aid Only; Official ELD Governs; No Government Affiliation; Not Legal Advice</h4>
@@ -115,7 +115,7 @@ export function TermsOfUse() {
       <p>We may update, modify, suspend, or discontinue any feature of Clock 14, and we may revise these Terms of Use, at any time. Updated Terms of Use take effect when posted in Clock 14 (Settings → About) with a revised effective date. Your continued use of Clock 14 after updated Terms take effect constitutes your acceptance of the revised Terms. If you do not agree to the revised Terms, stop using Clock 14.</p>
 
       <h4>10. Governing Law, Severability, and Entire Agreement</h4>
-      <p>These Terms of Use and any dispute arising out of or related to Clock 14 are governed by the laws of the State of [Insert Publisher's Governing State Before Release] and applicable U.S. federal law, without regard to conflict-of-laws principles. If any provision of these Terms is held invalid or unenforceable, that provision will be enforced to the maximum extent permitted and the remaining provisions will remain in full force and effect. Any failure to enforce a provision of these Terms is not a waiver of that provision. Together with the First-Run Disclosure, these Terms of Use constitute the entire agreement between you and the publisher regarding your use of Clock 14.</p>
+      <p>These Terms of Use and any dispute arising out of or related to Clock 14 are governed by the laws of the State of Minnesota and applicable U.S. federal law, without regard to conflict-of-laws principles. If any provision of these Terms is held invalid or unenforceable, that provision will be enforced to the maximum extent permitted and the remaining provisions will remain in full force and effect. Any failure to enforce a provision of these Terms is not a waiver of that provision. Together with the First-Run Disclosure, these Terms of Use constitute the entire agreement between you and the publisher regarding your use of Clock 14.</p>
     </div>
   );
 }

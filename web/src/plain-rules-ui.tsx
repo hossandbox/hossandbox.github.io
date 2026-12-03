@@ -6,7 +6,7 @@ const SEARCH_TERMS = PLAIN_RULES.map((rule) => ({
   text: [rule.title, rule.keywords, rule.answer, ...rule.how, rule.watch, rule.cite].join(' ').toLowerCase(),
 }));
 
-export function PlainRules({ onTry }: { onTry: (tool: NonNullable<PlainRule['tool']>) => void }) {
+export function PlainRules({ onTry }: { onTry: (tool: NonNullable<PlainRule['tool']>, ruleId: string) => void }) {
   const [query, setQuery] = useState('');
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matches = SEARCH_TERMS.filter(({ text }) => words.every((word) => text.includes(word)));
@@ -36,7 +36,7 @@ export function PlainRules({ onTry }: { onTry: (tool: NonNullable<PlainRule['too
               {tool && (
                 <>
                   <h3>Try it</h3>
-                  <button type="button" class="mini" onClick={() => onTry(tool)}>
+                  <button type="button" class="mini" onClick={() => onTry(tool, id)}>
                     {tool === 'split' ? 'Open Split Lab' : 'Open Can I Legally Use It?'}
                   </button>
                 </>

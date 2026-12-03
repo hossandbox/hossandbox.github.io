@@ -28,27 +28,30 @@ export function PlanPriceStatus({ s, compact = false }: { s: State; compact?: bo
   </div>;
 }
 
-const CompletedPlan = createContext<() => void>(() => {});
+const CompletedPlan = createContext<{ tool: string; markCompleted: () => void }>({ tool: '', markCompleted: () => {} });
 
 /** An admitted result remains readable at lock, including a saved load answer on reentry. */
-export function PlanAccess({ s, free, savedResult, onBack, children }: {
-  s: State; free: boolean; savedResult?: boolean; onBack: () => void; children: ComponentChildren;
+export function PlanAccess({ s, tool = '', free, savedResult, onBack, children }: {
+  s: State; tool?: string; free: boolean; savedResult?: boolean; onBack: () => void; children: ComponentChildren;
 }) {
   const [completed, setCompleted] = useState(false);
   const locked = !free && planTrialStatus(s.planTrial).locked;
-  return <CompletedPlan.Provider value={() => setCompleted(true)}>
-    {locked && <><button class="back" onClick={onBack}>Back to Plan</button><PlanPriceStatus s={s} /></>}
-    {(!locked || (savedResult ?? completed)) && children}
+  const admittedHere = completed || Boolean(savedResult);
+  return <CompletedPlan.Provider value={{ tool, markCompleted: () => setCompleted(true) }}>
+    {locked && !admittedHere && <><button class="back" onClick={onBack}>Back to Plan</button><PlanPriceStatus s={s} /></>}
+    {(!locked || admittedHere) && children}
+    {locked && admittedHere && <PlanPriceStatus s={s} />}
   </CompletedPlan.Provider>;
 }
 
 /** Identify the driver's draft independently of the live calculations it drives. */
 export function usePlanRun(inputs: readonly unknown[], valid = true) {
+  const { tool, markCompleted } = useContext(CompletedPlan);
   const fingerprint = JSON.stringify(inputs);
-  const [published, setPublished] = useState<string | null>(null);
-  const publishedRef = useRef<string | null>(null);
+  const savedFp = tool ? (getState().admittedPlanRuns?.[tool] ?? null) : null;
+  const [published, setPublished] = useState<string | null>(() => savedFp);
+  const publishedRef = useRef<string | null>(savedFp);
   const pending = useRef(false);
-  const onComplete = useContext(CompletedPlan);
   const { locked, unlocked } = planTrialStatus(getState().planTrial);
   const matches = published === fingerprint;
   const visible = unlocked || matches || (locked && published !== null);
@@ -60,8 +63,8 @@ export function usePlanRun(inputs: readonly unknown[], valid = true) {
       return await completePlanRun(() => {
         publishedRef.current = fingerprint;
         setPublished(fingerprint);
-        onComplete();
-      });
+        markCompleted();
+      }, undefined, tool ? { tool, fingerprint } : undefined);
     } finally {
       pending.current = false;
     }
