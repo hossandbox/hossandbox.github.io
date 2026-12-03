@@ -44,7 +44,7 @@ export const MOTEL_DRIVE_PRESETS = [
 ] as const;
 
 export const MOTEL_BIG_DAY_WARNING =
-  '16-hour Big Day (§395.1(o)) requires returning to the same work-reporting location as your previous 5 duty tours, and can be used only once in 7 days (or after a 34-hour restart). Driving limit stays 11 hours.';
+  '16-hour Big Day (§395.1(o)) requires 10h straight off before starting, returning and being released at your normal reporting location on your previous 5 duty tours and within 16h today, once in 7 days (or after a 34h restart). Driving stays 11h.';
 
 export interface MotelDraft {
   distanceMode: MotelDistanceMode;
@@ -319,6 +319,7 @@ export function evaluateMotel(input: MotelInput): MotelResult {
   // - Never double-add +2h if the driver already toggled 16-hr in Now -> ExceptionsSheet.
   // - Let the engine enforce §395.1(o)(3) once-per-7-days / 34-hr-restart eligibility against prior logged uses.
   const existingSixteenKey = evRaw.shift.exceptionKeys.sixteen;
+  const existingAdverseKey = evRaw.shift.exceptionKeys.adverse;
   const evBase: FullEvaluation = existingSixteenKey !== null
     ? evaluate(logged, {
         asOf: now,
@@ -329,20 +330,43 @@ export function evaluateMotel(input: MotelInput): MotelResult {
       })
     : evRaw;
 
-  const evBig: FullEvaluation = existingSixteenKey !== null
-    ? evRaw
-    : evaluate(logged, {
+  // F-01: Adverse Driving and 16-Hour Big Day never stack past 16h — strip Adverse if already set on this shift
+  // when checking/evaluating the 16-hour Big Day so Motel never projects an 18h window.
+  // F-07: Going past hour 14 ends the §395.1(e)(1) short-haul break exemption for the day, so evaluate
+  // the 16-hour Big Day with shortHaul: false so breakRemaining reflects the mandatory 30-min break.
+  const noAdverseCfg = existingAdverseKey !== null
+    ? { ...cfg, adverseShifts: (cfg.adverseShifts ?? []).filter((k) => k !== existingAdverseKey) }
+    : cfg;
+  const evBaseNoAdverse: FullEvaluation = existingAdverseKey !== null
+    ? evaluate(logged, {
         asOf: now,
         config: {
-          ...cfg,
-          sixteenHourShifts: [...(cfg.sixteenHourShifts ?? []), evBase.shift.exceptionKey],
+          ...noAdverseCfg,
+          sixteenHourShifts: existingSixteenKey !== null
+            ? (noAdverseCfg.sixteenHourShifts ?? []).filter((k) => k !== existingSixteenKey)
+            : (noAdverseCfg.sixteenHourShifts ?? []),
         },
-      });
+      })
+    : evBase;
+  const evBigCandidate: FullEvaluation = evaluate(logged, {
+    asOf: now,
+    config: {
+      ...noAdverseCfg,
+      shortHaul: false,
+      sixteenHourShifts: existingSixteenKey !== null
+        ? (noAdverseCfg.sixteenHourShifts ?? [])
+        : [...(noAdverseCfg.sixteenHourShifts ?? []), evBaseNoAdverse.shift.exceptionKey],
+    },
+  });
 
-  const bigDayBlockedByLog = input.bigDay && evBig.shift.limits.window === evBase.shift.limits.window;
+  const bigDayBlockedByLog = input.bigDay && evBigCandidate.shift.limits.window === evBaseNoAdverse.shift.limits.window;
   const bigDayApplied = input.bigDay && !bigDayBlockedByLog;
+  // When Adverse is already active, Big Day cannot extend window past 16h (keep evBase 16h window, but drop shortHaul if bigDayApplied).
+  const evBig: FullEvaluation = existingAdverseKey !== null && !bigDayBlockedByLog
+    ? (cfg.shortHaul ? evaluate(logged, { asOf: now, config: { ...cfg, shortHaul: false, sixteenHourShifts: (cfg.sixteenHourShifts ?? []).filter((k) => k !== existingSixteenKey) } }) : evBase)
+    : evBigCandidate;
   const bigDayLogNote = bigDayBlockedByLog
-    ? (evBig.shift.notes.find((n) => /16-hour/i.test(n)) ?? '16-hour exception already used in the prior 6 carrier days with no 34-hour restart since (§395.1(o)(3)).')
+    ? (evBigCandidate.shift.notes.find((n) => /16-hour/i.test(n)) ?? '16-hour exception already used in the prior 6 carrier days with no 34-hour restart since (§395.1(o)(3)).')
     : null;
 
   const activeEv = input.bigDay ? evBig : evBase;
@@ -370,7 +394,8 @@ export function evaluateMotel(input: MotelInput): MotelResult {
 
   // 30-minute break status derived from the driver's real log state at `now`.
   // Swap / hook time is ON duty (not driving), so it counts toward the 30-minute break.
-  const shortHaulExempt = !!cfg.shortHaul;
+  // F-07: Running past hour 14 on a 16-hour Big Day ends the §395.1(e)(1) short-haul break exemption for that day.
+  const shortHaulExempt = !!cfg.shortHaul && !bigDayApplied;
   const breakRemainingMinutes = activeEv.shift.breakRemaining;
   const currentNonDriveMinutes = currentNonDrivingStretch(evRaw.segments, now);
   const needBreakWait = shortHaulExempt
@@ -579,7 +604,7 @@ export function evaluateMotel(input: MotelInput): MotelResult {
   if (shortHaulExempt) {
     breakCovered = true;
     breakMinutesShort = 0;
-    breakLine = 'Short-haul setting is ON — exempt from the 30-minute break rule (49 CFR 395.1(e)).';
+    breakLine = 'Short-haul setting is ON — exempt from the 30-min break ONLY if staying within 150 air miles and released within 14h (49 CFR 395.3(a)(3)(ii), 395.1(e)(1)).';
   } else if (currentNonDriveMinutes >= LIMITS.BREAK_LEN) {
     breakCovered = true;
     breakMinutesShort = 0;

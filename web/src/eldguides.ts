@@ -620,9 +620,9 @@ export const ELD_GUIDES: readonly EldGuide[] = [
     name: "Don't see your ELD?",
     app: 'Generic 3-step pattern · works on almost every ELD',
     kind: 'generic',
-    aliases: ['other', 'generic', 'unlisted', 'ups', 'fedex', 'walmart', 'jb hunt', 'proprietary'],
+    aliases: ['other', 'generic', 'unlisted', 'fedex', 'walmart', 'jb hunt', 'proprietary'],
     notice:
-      'Every FMCSA-registered ELD must show your HOS clocks and 24-hour log. On a dash-mounted cab tablet or carrier-built terminal (UPS, FedEx, Walmart, etc.), use your fleet’s companion phone app if you have one, snap a straight-on photo of the screen, or type your 4 clocks straight into Clock 14.',
+      'Every FMCSA-registered ELD must be able to show your 24-hour log for today and the past 7 days; most also show your HOS clocks. On a dash-mounted cab tablet or carrier-built terminal (FedEx, Walmart, etc.), use your fleet’s companion phone app if you have one, snap a straight-on photo of the screen, or type your 4 clocks straight into Clock 14.',
     steps: GENERIC_3_STEPS,
     whichScreen: GENERIC_WHICH_SCREEN,
     switchDay: GENERIC_SWITCH_DAY,

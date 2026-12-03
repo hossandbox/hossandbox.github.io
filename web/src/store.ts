@@ -1,6 +1,6 @@
 import { planTrialStatus, sanitizePlanTrial, type PlanTrial } from './price.ts';
 import { useEffect, useState } from 'preact/hooks';
-import type { Segment, RulesConfig, DutyStatus, TripInput, TripPlan, TripStrategy, FullEvaluation } from '../../engine/src/index.ts';
+import type { Segment, RulesConfig, DutyStatus, TripInput, TripPlan, TripStrategy, FullEvaluation, EvaluateOptions } from '../../engine/src/index.ts';
 import { DEFAULT_CONFIG, normalize, carrierDayStart, nextCarrierDayStart, dayLabel, evaluate, minutesOf, LIMITS, planTrip, planTripAll, pruneHistory, driveAgainAt, TRIP_STRATEGIES } from '../../engine/src/index.ts';
 import {
   type HashedSecret, type RecoveryItem,
@@ -2534,10 +2534,81 @@ export function applyEldSeed(s: State, input: EldClocks, now: number): { patch: 
  * that whole stretch, the estimate has firmed up and the label clears. A seeded row the driver
  * edited keeps its note and still counts: it is still the ELD's number, not a logged entry.
  */
+/**
+ * F-07 web-layer guard: true when the current shift has lost the §395.1(e)(1) short-haul 30-minute
+ * break exemption because its effective window exceeds 14 hours (eligible 16-hour Big Day or
+ * Adverse Driving) or elapsed time since shift start exceeds 14 hours (840 minutes).
+ *
+ * When the driver is fresh inside a ≥10h rest (`anchor === asOf && driveUsed === 0 && windowUsed === 0`),
+ * `shift.shiftStart` still holds the previous shift's start, so elapsed shift time is 0 rather than
+ * `asOf - shiftStart`.
+ */
+export function isCurrentShiftExtendedPast14(ev: FullEvaluation): boolean {
+  const sh = ev.shift;
+  if (sh.limits.window > LIMITS.WINDOW) return true;
+  const isFresh = sh.anchor === ev.asOf && sh.driveUsed === 0 && sh.windowUsed === 0;
+  if (isFresh) return false;
+  return (ev.asOf - sh.shiftStart) > LIMITS.WINDOW;
+}
+
+/** True when the current shift is still exempt from the 30-minute break under §395.1(e)(1). */
+export function isCurrentShiftShortHaulExempt(ev: FullEvaluation): boolean {
+  return !!ev.config.shortHaul && !isCurrentShiftExtendedPast14(ev);
+}
+
+/**
+ * Web-layer wrapper around engine `evaluate()` closing F-07 without modifying the frozen engine:
+ * when `config.shortHaul` is ON and the current shift is extended past hour 14 (16-hour Big Day,
+ * Adverse Driving, or elapsed shift time > 840m), re-evaluates with `shortHaul: false` and takes
+ * ONLY the current shift's break clocks (`breakRemaining`, `driveSinceBreak`, `driveNow`,
+ * `binding`, `mustStopBy`) and `BREAK_30` violations inside the current shift. Past genuine
+ * §395.1(e)(1) short-haul days keep their exemption and do not gain false `BREAK_30` violations.
+ */
+export function evaluateLive(raw: Segment[], opts: EvaluateOptions = {}): FullEvaluation {
+  const ev = evaluate(raw, opts);
+  if (!ev.config.shortHaul || !isCurrentShiftExtendedPast14(ev)) return ev;
+  const evNoSH = evaluate(raw, { ...opts, config: { ...ev.config, shortHaul: false } });
+  const sh = ev.shift;
+  const isFresh = sh.anchor === ev.asOf && sh.driveUsed === 0 && sh.windowUsed === 0;
+  const curStart = isFresh ? ev.asOf : sh.shiftStart;
+  const curEnd = isFresh ? null : sh.shiftEnd;
+  const curBreakViols = evNoSH.violations.filter(
+    (v) => v.kind === 'BREAK_30' && v.start >= curStart && (curEnd === null || v.start < curEnd),
+  );
+  const violations = curBreakViols.length
+    ? [...ev.violations, ...curBreakViols].sort((a, b) => a.start - b.start)
+    : ev.violations;
+  const shifts = isFresh
+    ? ev.shifts
+    : ev.shifts.map((s) => (
+        s.shiftStart === sh.shiftStart && s.shiftEnd === sh.shiftEnd
+          ? { ...s, driveSinceBreak: evNoSH.shift.driveSinceBreak, breakRemaining: evNoSH.shift.breakRemaining }
+          : s
+      ));
+  return {
+    ...ev,
+    shift: {
+      ...sh,
+      driveSinceBreak: evNoSH.shift.driveSinceBreak,
+      breakRemaining: evNoSH.shift.breakRemaining,
+    },
+    noSplit: {
+      ...ev.noSplit,
+      driveSinceBreak: evNoSH.noSplit.driveSinceBreak,
+      breakRemaining: evNoSH.noSplit.breakRemaining,
+    },
+    shifts,
+    driveNow: evNoSH.driveNow,
+    binding: evNoSH.binding,
+    mustStopBy: evNoSH.mustStopBy,
+    violations,
+  };
+}
+
 export function splitEstimateActive(s: State, now: number): boolean {
   if (!s.segments.some((x) => x.note === ELD_SEED_NOTE)) return false;
   try {
-    const ev = evaluate(allSegments(s, now), { asOf: now, config: s.config });
+    const ev = evaluateLive(allSegments(s, now), { asOf: now, config: s.config });
     const from = ev.shift.shiftStart - LIMITS.RESET;
     return s.segments.some((x) => !x.tentative && x.note === ELD_SEED_NOTE && x.end > from && x.start <= now);
   } catch { return false; }
@@ -2639,7 +2710,7 @@ export function loggedSegments(s: State, now: number): Segment[] {
  */
 export function driftCheck(s: State, eldLeftMin: number, now: number, day?: DriftDayWindow): DriftComparison {
   const asOf = day ? Math.min(day.end, now) : now;
-  const ev = evaluate(loggedSegments(s, asOf), { asOf, config: s.config });
+  const ev = evaluateLive(loggedSegments(s, asOf), { asOf, config: s.config });
   const appLeft = Math.max(0, Math.round(ev.shift.driveRemaining));
   const eldLeft = Math.max(0, Math.round(eldLeftMin));
   const gap = eldLeft - appLeft;
@@ -2941,7 +3012,7 @@ export type WhyLever =
 export function whyLever(segs: Segment[], config: RulesConfig, now: number, ev: FullEvaluation): WhyLever | null {
   const logged = pruneHistory(segs.filter((x) => !x.tentative), now, config);
   const evalRest = (r: number, status: 'OFF' | 'SB') =>
-    evaluate([...logged, { status, start: now, end: now + r }], { asOf: now + r, config });
+    evaluateLive([...logged, { status, start: now, end: now + r }], { asOf: now + r, config });
   // The payoff is DRIVING time regained, never the wall clock: any pause pushes a stop-by time
   // later minute-for-minute while the binding clock waits, so comparing stop-by times would
   // call every rest a lever. A rest only changes the answer when it hands back driving time the
@@ -2954,9 +3025,10 @@ export function whyLever(segs: Segment[], config: RulesConfig, now: number, ev: 
   if (ev.driveNow > 0) {
     baseDrive = ev.driveNow;
   } else {
-    const again = driveAgainAt(logged, { asOf: now, config }, 'OFF');
+    const againCfg = config.shortHaul && !isCurrentShiftShortHaulExempt(ev) ? { ...config, shortHaul: false } : config;
+    const again = driveAgainAt(logged, { asOf: now, config: againCfg }, 'OFF');
     if (again !== null && again - now <= SMALLEST_FIX_CAP_MIN) {
-      const resumed = evaluate([...logged, { status: 'OFF' as DutyStatus, start: now, end: again }], { asOf: again, config });
+      const resumed = evaluateLive([...logged, { status: 'OFF' as DutyStatus, start: now, end: again }], { asOf: again, config });
       if (resumed.driveNow > 0) { baseDrive = resumed.driveNow; firstStep = Math.floor((again - now) / 15) + 1; resumedBinding = resumed.binding; }
     }
   }

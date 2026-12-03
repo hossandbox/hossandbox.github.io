@@ -13,8 +13,7 @@
  *     extensions by `evaluate()`; their clock notes are strictly labeled as ELD logging guidance text.
  */
 import type { Availability, FullEvaluation, RulesConfig, Segment } from '../../engine/src/index.ts';
-import { evaluate } from '../../engine/src/index.ts';
-import { isValidTimeZone, zoneShort } from './store.ts';
+import { evaluateLive, isValidTimeZone, zoneShort } from './store.ts';
 import { safeRulesConfig } from './carrierday.ts';
 
 export type LegalTreeId = 'adverse' | 'pc' | 'yard' | 'sixteen';
@@ -22,7 +21,7 @@ export type LegalItemId = LegalTreeId | 'safehaven';
 export type LegalAnswer = 'yes' | 'no';
 
 export const LEGAL_ADVISORY_LINE =
-  "Rule check only — not legal advice. Your carrier's policy can be stricter than FMCSA. Log and annotate on your carrier ELD.";
+  "US interstate property-carrying rule check only — not legal advice. Your carrier's policy can be stricter than FMCSA. Log and annotate on your carrier ELD.";
 
 export interface LegalHomeItem {
   id: LegalItemId;
@@ -61,7 +60,7 @@ export const LEGAL_HOME_ITEMS: readonly LegalHomeItem[] = [
     id: 'safehaven',
     title: '"Safe Haven" — Myth Check',
     shortCite: '49 CFR §397.5',
-    prompt: 'Class 1.1–1.3 explosives only — never extends HOS for general freight.',
+    prompt: 'Division 1.1–1.3 explosives only — never extends HOS for any load.',
     isMythCard: true,
   },
 ] as const;
@@ -229,7 +228,7 @@ export function previewExceptionClock(input: LegalPreviewInput): LegalClockPrevi
   const homeZoneName = zoneShort(homeTimeZone);
   const now = Math.round(input.now);
   const logged = input.segments.filter((s) => !s.tentative);
-  const evRaw: FullEvaluation = evaluate(logged, { asOf: now, config: cfg });
+  const evRaw: FullEvaluation = evaluateLive(logged, { asOf: now, config: cfg });
 
   let evBefore: FullEvaluation;
   let evAfter: FullEvaluation;
@@ -249,20 +248,11 @@ export function previewExceptionClock(input: LegalPreviewInput): LegalClockPrevi
         }
       : cfg;
     evBefore = existingKey !== null
-      ? evaluate(logged, { asOf: now, config: beforeCfg })
+      ? evaluateLive(logged, { asOf: now, config: beforeCfg })
       : evRaw;
-    evAfter = existingKey !== null
-      ? evRaw
-      : evaluate(logged, {
-          asOf: now,
-          config: {
-            ...cfg,
-            adverseShifts: [...(cfg.adverseShifts ?? []), evBefore.shift.exceptionKey],
-          },
-        });
     const sixteenKey = evBefore.shift.exceptionKeys.sixteen;
     if (sixteenKey !== null) {
-      const evWithoutSixteen = evaluate(logged, {
+      const evWithoutSixteen = evaluateLive(logged, {
         asOf: now,
         config: {
           ...beforeCfg,
@@ -274,15 +264,35 @@ export function previewExceptionClock(input: LegalPreviewInput): LegalClockPrevi
         beforeLabel = 'Before (16-hr day already on)';
       }
     }
+    // F-01: Adverse Driving (§395.1(b)(1)) and 16-Hour Big Day (§395.1(o)) never stack past 16h.
+    // Strip the current shift's 16-hour key when previewing Adverse so the preview stays capped at 16h.
+    const afterBaseCfg = sixteenKey !== null
+      ? {
+          ...cfg,
+          sixteenHourShifts: (cfg.sixteenHourShifts ?? []).filter((k) => k !== sixteenKey),
+        }
+      : cfg;
+    evAfter = existingKey !== null && sixteenKey === null
+      ? evRaw
+      : evaluateLive(logged, {
+          asOf: now,
+          config: {
+            ...afterBaseCfg,
+            adverseShifts: existingKey !== null
+              ? (afterBaseCfg.adverseShifts ?? [])
+              : [...(afterBaseCfg.adverseShifts ?? []), evBefore.shift.exceptionKey],
+          },
+        });
   } else {
     const existingKey = evRaw.shift.exceptionKeys.sixteen;
+    const adverseKey = evRaw.shift.exceptionKeys.adverse;
     alreadyActiveOnLog = existingKey !== null;
-    if (evRaw.shift.exceptionKeys.adverse !== null) {
+    if (adverseKey !== null) {
       otherExceptionActive = 'adverse';
       beforeLabel = 'Before (Adverse already on)';
     }
     evBefore = existingKey !== null
-      ? evaluate(logged, {
+      ? evaluateLive(logged, {
           asOf: now,
           config: {
             ...cfg,
@@ -290,19 +300,36 @@ export function previewExceptionClock(input: LegalPreviewInput): LegalClockPrevi
           },
         })
       : evRaw;
-    evAfter = existingKey !== null
-      ? evRaw
-      : evaluate(logged, {
+    // Check §395.1(o)(3) once-in-7-days eligibility cleanly without stacking onto Adverse.
+    const noAdverseCfg = adverseKey !== null
+      ? { ...cfg, adverseShifts: (cfg.adverseShifts ?? []).filter((k) => k !== adverseKey) }
+      : cfg;
+    const evStdBefore = adverseKey !== null
+      ? evaluateLive(logged, {
           asOf: now,
           config: {
-            ...cfg,
-            sixteenHourShifts: [...(cfg.sixteenHourShifts ?? []), evBefore.shift.exceptionKey],
+            ...noAdverseCfg,
+            sixteenHourShifts: existingKey !== null
+              ? (noAdverseCfg.sixteenHourShifts ?? []).filter((k) => k !== existingKey)
+              : (noAdverseCfg.sixteenHourShifts ?? []),
           },
-        });
-    blockedByLog = evAfter.shift.limits.window === evBefore.shift.limits.window;
+        })
+      : evBefore;
+    const evSixteenOnly = evaluateLive(logged, {
+      asOf: now,
+      config: {
+        ...noAdverseCfg,
+        sixteenHourShifts: existingKey !== null
+          ? (noAdverseCfg.sixteenHourShifts ?? [])
+          : [...(noAdverseCfg.sixteenHourShifts ?? []), evStdBefore.shift.exceptionKey],
+      },
+    });
+    blockedByLog = evSixteenOnly.shift.limits.window === evStdBefore.shift.limits.window;
+    // F-01: When Adverse is already active, do NOT stack to an 18h window — keep window capped at 16h.
+    evAfter = adverseKey !== null ? evBefore : evSixteenOnly;
     if (blockedByLog) {
       const winH = evBefore.shift.limits.window / 60;
-      const engineIneligibleNote = evAfter.shift.notes.find((n) => /§395\.1\(o\)\(3\)|^⚠/.test(n));
+      const engineIneligibleNote = evSixteenOnly.shift.notes.find((n) => /§395\.1\(o\)\(3\)|^⚠/.test(n));
       // Engine's (o)(3) note hard-codes "window stays 14 hours", which is inaccurate when Adverse is already on (16h).
       logBlockNote = winH !== 14 || !engineIneligibleNote
         ? `49 CFR §395.1(o)(3) allows the 16-hour exception only once in 7 carrier days without an intervening 34-hour restart. Your window stays at ${winH} hours.`
@@ -310,9 +337,8 @@ export function previewExceptionClock(input: LegalPreviewInput): LegalClockPrevi
     }
   }
 
-  const afterWindowHours = evAfter.shift.limits.window / 60;
-  const stackWarning = otherExceptionActive !== null && !blockedByLog && afterWindowHours > 16
-    ? `Stacking Adverse + 16-hour is NOT confirmed to allow an ${afterWindowHours}-hr window — check with your carrier before relying on anything past 16h.`
+  const stackWarning = otherExceptionActive !== null && !blockedByLog
+    ? 'Adverse Driving and the 16-hour Big Day do NOT stack to 18h — 49 CFR §395.1(b)(1) caps the extended window at 16h, and no carrier can authorize an 18-hour window.'
     : null;
 
   const before = snapshotOf(evBefore, homeTimeZone);
@@ -333,6 +359,8 @@ export function previewExceptionClock(input: LegalPreviewInput): LegalClockPrevi
     } else if (after.binding === 'WINDOW_14') {
       bindingNote = `Must-stop time does not move — your ${after.windowLimit / 60}-hr shift window already binds.`;
     }
+  } else if (after.binding === 'BREAK_30' && !Number.isFinite(before.breakRemaining)) {
+    bindingNote = 'Extending past 14 hours ends the short-haul break exemption — a 30-minute break now binds first (49 CFR §395.3(a)(3)(ii)).';
   } else if (input.kind === 'sixteen' && after.binding === 'DRIVE_11') {
     bindingNote = `Window extends to ${after.windowLimit / 60}h, so your ${after.driveLimit / 60}-hr driving limit now binds first — driving limit does NOT expand.`;
   }
@@ -366,7 +394,7 @@ export function getSafeHavenCard(): LegalVerdict {
     sign: 'stop',
     headline: '"Safe Haven" is NOT an HOS exception for general freight.',
     explanation:
-      '49 CFR §397.5 defines "safe haven" ONLY for attendance and surveillance of Class 1.1, 1.2, and 1.3 explosives. It NEVER extends your 11-hour driving limit, 14-hour window, or 60/70-hour cycle for general freight.',
+      '49 CFR §397.5 defines "safe haven" ONLY for attendance and surveillance of Division 1.1, 1.2, or 1.3 explosives. It NEVER extends your 11-hour driving limit, 14-hour window, or 60/70-hour cycle — for any load.',
     citation: '49 CFR §397.5',
     carrierPolicyWarning: null,
     standingReminder:
@@ -416,7 +444,7 @@ const TREES: Record<LegalTreeId, TreeSpec> = {
           sign: 'stop',
           headline: 'Does not qualify for Adverse Driving Conditions.',
           explanation:
-            'Under 49 CFR §395.2 & §395.1(b)(1), Adverse Driving applies ONLY when the condition was not known — and could not reasonably have been known — at the most recent of starting this duty day or ending your last qualifying rest (10-hr break, ≥7-hr sleeper, or ≥2-hr split leg; a 30-min break does not count), and was unknown to your carrier before dispatch.',
+            'Under 49 CFR §395.2 & §395.1(b)(1), the condition must be unknown (and not reasonably knowable) at duty-day start or after your last qualifying rest (per FMCSA 2020 HOS FAQ Q11: 10-hr break, ≥7-hr sleeper, or ≥2-hr split leg — not a 30-min break), and unknown to your carrier before dispatch.',
           citation: '49 CFR §395.1(b)(1) · §395.2',
           carrierPolicyWarning: null,
           standingReminder: null,
@@ -447,6 +475,29 @@ const TREES: Record<LegalTreeId, TreeSpec> = {
           effectNote: 'Standard 11-hr driving and 14-hr shift window limits still apply. Plan a legal stop before your clocks run out.',
         },
       },
+      {
+        id: 'causation',
+        question:
+          'Could you have safely finished this run inside your normal 11/14 limits without that delay — using extra time only to finish or park safely?',
+        detail:
+          "Adverse Driving never rescues a run that already wouldn't fit normal 11-hour or 14-hour limits.",
+        noVerdict: {
+          verdict: 'NO',
+          verifyCarrierPolicy: false,
+          verdictLabel: 'NO',
+          tone: 'bad',
+          sign: 'stop',
+          headline: 'Does not qualify for Adverse Driving Conditions.',
+          explanation:
+            'Under 49 CFR §395.1(b)(1), Adverse Driving applies only when the unexpected condition prevents safely completing a run that otherwise fit normal 11-hr/14-hr limits.',
+          citation: '49 CFR §395.1(b)(1)',
+          carrierPolicyWarning: null,
+          standingReminder: null,
+          annotation: null,
+          clockGuidance: null,
+          effectNote: 'Standard 11-hr driving and 14-hr shift window limits still apply. Do not claim Adverse Driving on your ELD.',
+        },
+      },
     ],
     yesVerdict: {
       verdict: 'YES',
@@ -475,8 +526,8 @@ const TREES: Record<LegalTreeId, TreeSpec> = {
     questions: [
       {
         id: 'ordered_off',
-        question: 'Were you ordered off the shipper/receiver property (or otherwise out of hours and required to move)?',
-        detail: 'Example: a shipper or receiver kicks you off their lot after loading/unloading with 0:00 left.',
+        question: 'Are you relieved from work after loading or unloading and forced off the shipper/receiver lot (or told to move by a safety official)?',
+        detail: "Applies after loading/unloading when you can't stay to rest, or on a safety official's order — never dispatch orders or full truck stops.",
         noVerdict: {
           verdict: 'NO',
           verifyCarrierPolicy: false,
@@ -499,7 +550,7 @@ const TREES: Record<LegalTreeId, TreeSpec> = {
         question:
           'Are you going straight to the NEAREST reasonable safe parking — NOT advancing the load and NOT bypassing closer open parking?',
         detail:
-          'Even if the nearest open parking happens to lie toward your next stop, you must stop at the FIRST reasonable safe spot — bypassing closer open parking is a top CVSA false-log citation.',
+          "Even if the nearest open parking happens to lie toward your next stop, you must stop at the FIRST reasonable safe spot — bypassing closer open parking isn't PC.",
         noVerdict: {
           verdict: 'NO',
           verifyCarrierPolicy: false,
@@ -514,7 +565,7 @@ const TREES: Record<LegalTreeId, TreeSpec> = {
           standingReminder: null,
           annotation: null,
           clockGuidance: null,
-          effectNote: 'Stop at the nearest legal parking or log Driving (D). PC misuse is a leading roadside false-log OOS citation.',
+          effectNote: 'Stop at the nearest legal parking or log Driving (D). Misused PC can be cited as a false log.',
         },
       },
     ],
@@ -524,14 +575,14 @@ const TREES: Record<LegalTreeId, TreeSpec> = {
       verdictLabel: 'YES — VERIFY CARRIER POLICY',
       tone: 'warn',
       sign: 'warn',
-      headline: 'Federally permitted — VERIFY CARRIER POLICY before using PC.',
+      headline: 'Allowed under FMCSA guidance — VERIFY CARRIER POLICY before using PC.',
       explanation:
         'FMCSA 2018 PC guidance permits moving strictly to the nearest reasonable safe parking after being ordered off a shipper/receiver lot out of hours (even laden), provided you do not advance the load or bypass closer open parking.',
       citation: 'FMCSA 2018 PC Guidance (83 FR 26377) · 49 CFR §395.8 / §395.28',
       carrierPolicyWarning:
         'VERIFY CARRIER POLICY: Many fleets disable Personal Conveyance completely or cap PC miles/minutes. Federal guidance never overrides a stricter carrier ban — confirm your carrier allows PC and enables it on your ELD.',
       standingReminder:
-        'Stop at the first reasonable safe parking spot, take your full required off-duty rest (e.g. 10 hours off) there before driving on duty again, and clearly annotate who ordered you off the lot and where you parked.',
+        'Select PC on your ELD before moving, stop at the first reasonable safe parking spot, take your full required rest there before driving on duty, and annotate who ordered the move.',
       annotation: 'Ordered off [shipper/receiver] - PC to nearest safe parking',
       clockGuidance:
         'ELD logging guidance (not an engine calculation): Personal Conveyance is logged as Off-Duty (PC). It does not add to your 11-hr drive or 60/70-hr cycle, and it does not pause a running 14-hr window.',
@@ -557,8 +608,8 @@ const TREES: Record<LegalTreeId, TreeSpec> = {
           sign: 'stop',
           headline: 'Cannot use Yard Move here.',
           explanation:
-            'Yard Move (49 CFR §395.28) applies ONLY inside a private, restricted-access yard (gated/fenced, closed to public travel). A public truck stop or fuel island is open to public access and is NOT yard move.',
-          citation: '49 CFR §395.28 · FMCSA Yard Move Guidance',
+            'Under FMCSA yard-move guidance (logged via 49 CFR §395.28(a)(1)(ii)), Yard Move applies ONLY inside a restricted-access yard closed to public traffic. A public truck stop or fuel island is NOT yard move.',
+          citation: '49 CFR §395.28(a) (ELD category) · FMCSA yard-move guidance',
           carrierPolicyWarning: null,
           standingReminder: null,
           annotation: null,
@@ -578,8 +629,8 @@ const TREES: Record<LegalTreeId, TreeSpec> = {
           sign: 'stop',
           headline: 'Cannot use Yard Move on any public road.',
           explanation:
-            'Yard Move (49 CFR §395.28) ends the moment the truck enters a public street or highway. Public-road movement must be logged as Driving (D).',
-          citation: '49 CFR §395.28 · FMCSA Yard Move Guidance',
+            'Under FMCSA yard-move guidance, Yard Move ends before entering any public street or highway. Public-road movement must be logged as Driving (D).',
+          citation: '49 CFR §395.28(a) (ELD category) · FMCSA yard-move guidance',
           carrierPolicyWarning: null,
           standingReminder: null,
           annotation: null,
@@ -590,17 +641,18 @@ const TREES: Record<LegalTreeId, TreeSpec> = {
     ],
     yesVerdict: {
       verdict: 'YES',
-      verifyCarrierPolicy: false,
-      verdictLabel: 'YES',
-      tone: 'good',
-      sign: 'go',
-      headline: 'Qualifies as Yard Move (when enabled by your carrier ELD).',
+      verifyCarrierPolicy: true,
+      verdictLabel: 'YES — VERIFY CARRIER POLICY',
+      tone: 'warn',
+      sign: 'warn',
+      headline: 'Qualifies under FMCSA guidance — VERIFY CARRIER ELD POLICY.',
       explanation:
-        'Moving inside a private, restricted-access yard closed to public travel qualifies for Yard Move under 49 CFR §395.28 as long as you stay completely off public roads.',
-      citation: '49 CFR §395.28 · FMCSA Yard Move Guidance',
-      carrierPolicyWarning: null,
+        'Moving inside a restricted-access yard closed to public travel qualifies under FMCSA yard-move guidance as long as you stay off public roads and your carrier enables Yard Move on your ELD (49 CFR §395.28(a)(1)(ii)).',
+      citation: '49 CFR §395.28(a) (ELD category) · FMCSA yard-move guidance',
+      carrierPolicyWarning:
+        'VERIFY CARRIER POLICY: Carriers are not required to enable Yard Move on ELDs and may restrict where it is used (49 CFR §395.28(a)(1)(ii)).',
       standingReminder:
-        'Yard Move is ON duty — it burns your 14-hr window and 70-hr (or 60-hr) cycle clocks, and only spares your 11-hr drive clock.',
+        'Select Yard Move on your ELD BEFORE moving and turn it off when done (§395.28(a)(2)). It is ON duty — it uses your 14-hr window and 60/70-hr cycle, sparing only your 11-hr drive clock.',
       annotation: 'Private gated yard move at [facility/yard] - 395.28',
       clockGuidance:
         'ELD logging guidance (not an engine calculation): Yard Move is logged as On-Duty Not Driving (YM). Every minute in YM counts against your 14-hr shift window and 60/70-hr cycle — it only keeps the move off your 11-hr driving clock.',
@@ -616,7 +668,7 @@ const TREES: Record<LegalTreeId, TreeSpec> = {
     questions: [
       {
         id: 'prior_five',
-        question: 'Have you returned to your home terminal on each of your last 5 duty tours?',
+        question: 'Were you returned to and released from duty at your home terminal on your last 5 duty tours?',
         detail:
           'Applies to property-carrying drivers only (§395.1(o)). You must have been released from duty at your normal work-reporting location on all 5 prior duty tours.',
         noVerdict: {
@@ -659,8 +711,8 @@ const TREES: Record<LegalTreeId, TreeSpec> = {
       },
       {
         id: 'return_tonight',
-        question: 'Will you return to the home terminal tonight?',
-        detail: 'You must return to your normal work-reporting location and be released from duty there within 16 hours.',
+        question: 'Did you start after 10 straight hours off, and will you return and be released at home terminal within 16 hours?',
+        detail: 'Requires 10 consecutive hours off before starting, returning and being released within 16 hours, and NOT using the non-CDL short-haul option (§395.1(e)(2)).',
         noVerdict: {
           verdict: 'NO',
           verifyCarrierPolicy: false,
@@ -687,7 +739,7 @@ const TREES: Record<LegalTreeId, TreeSpec> = {
       sign: 'go',
       headline: 'Qualifies for the 16-Hour Short-Haul "Big Day".',
       explanation:
-        'For property-carrying drivers, your shift window extends from 14 hours to 16 hours so you can return to your home terminal and be released from duty. Your 11-hour driving limit does NOT expand — driving remains capped at 11 hours, and your 60/70-hr cycle still applies.',
+        'For property-carrying drivers (not using §395.1(e)(2) non-CDL short-haul), your window extends from 14 to 16 hours to return and be released at home terminal. Driving stays capped at 11 hours, your 60/70-hr cycle applies, and past hour 14 you must log the day and take a 30-min break.',
       citation: '49 CFR §395.1(o)',
       carrierPolicyWarning: null,
       standingReminder:
@@ -795,24 +847,20 @@ export function evaluateLegalTree(
   }
 
   let yesCopy = spec.yesVerdict;
-  if (preview && preview.otherExceptionActive !== null && preview.after.windowLimit / 60 > 16) {
-    const dB = preview.before.driveLimit / 60;
-    const dA = preview.after.driveLimit / 60;
-    const wB = preview.before.windowLimit / 60;
-    const wA = preview.after.windowLimit / 60;
+  if (preview && preview.otherExceptionActive !== null) {
     if (treeId === 'adverse' && preview.otherExceptionActive === 'sixteen') {
       yesCopy = {
         ...spec.yesVerdict,
         explanation:
-          `Your logged record already has the 16-hr day on, so the preview below shows +2h driving (${dB}h → ${dA}h) and +2h shift window (${wB}h → ${wA}h) — stacking Adverse + 16-hour is NOT confirmed to allow an ${wA}-hr window; check with your carrier before relying on anything past 16h. Strictly to complete the run or reach a safe place to stop; does NOT extend your 60/70-hr cycle or waive the 30-min break.`,
+          'Your log already has the 16-hr day on. Adverse Driving adds +2h to standard 11h/14h limits only — it does NOT stack with the 16-hour Big Day to allow an 18-hr window, and no carrier can authorize past 16h (49 CFR §395.1(b)(1)). Use only to finish the run or reach safe parking; 30-min break and 60/70-hr cycle still apply.',
       };
     } else if (treeId === 'sixteen' && preview.otherExceptionActive === 'adverse') {
       yesCopy = {
         ...spec.yesVerdict,
         explanation:
-          `For property-carrying drivers (§395.1(o)): your logged record already has Adverse Driving on, so the preview below shows the shift window moving ${wB}h → ${wA}h while your ${dB}-hour driving limit stays at ${dA}h (does NOT expand). Stacking Adverse + 16-hour is NOT confirmed to allow an ${wA}-hr window — check with your carrier before relying on anything past 16h. Your 60/70-hr cycle still applies.`,
+          'Your log already has Adverse Driving on. The 16-hour Big Day (§395.1(o)) does NOT stack with Adverse Driving to allow an 18-hr window — 16 hours is the max window and no carrier can authorize past 16h; 11-hr driving, 30-min break, and 60/70-hr cycle rules still apply.',
         standingReminder:
-          `Property-carrying only: preview shows ${wB}h → ${wA}h because Adverse is already on (unconfirmed past 16h — check with your carrier); your ${dB}-hour drive limit does NOT expand.`,
+          'Property-carrying only: Adverse and 16-hour Big Day do NOT stack past 16 hours and no carrier can authorize an 18-hr window (§395.1(b)(1), §395.1(o)); 11-hr driving does NOT expand.',
       };
     }
   }

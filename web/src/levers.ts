@@ -1,6 +1,6 @@
 import type { FullEvaluation, RestPeriod } from '../../engine/src/index.ts';
-import { evaluate, driveAgainAt, pruneHistory } from '../../engine/src/index.ts';
-import { allSegments, clock, dur, zoneShort, type SplitDraft, type State } from './store.ts';
+import { driveAgainAt, pruneHistory } from '../../engine/src/index.ts';
+import { allSegments, clock, dur, evaluateLive, isCurrentShiftShortHaulExempt, zoneShort, type SplitDraft, type State } from './store.ts';
 import { dayStartWord, safeRulesConfig } from './carrierday.ts';
 
 /**
@@ -63,7 +63,8 @@ export function computeLevers(s: State, now: number, ev: FullEvaluation, basis: 
   const status = s.current?.status ?? 'OFF';
   const logged = loggedRecord(s, now);
   const evalRest = (r: number, st: 'OFF' | 'SB') =>
-    evaluate([...logged, { status: st, start: now, end: now + r }], { asOf: now + r, config: cfg });
+    evaluateLive([...logged, { status: st, start: now, end: now + r }], { asOf: now + r, config: cfg });
+  const againCfg = cfg.shortHaul && !isCurrentShiftShortHaulExempt(ev) ? { ...cfg, shortHaul: false } : cfg;
 
   // L1 — the break is what binds, and taking it now hands back driving.
   if (ev.driveNow > 0 && ev.binding === 'BREAK_30') {
@@ -111,9 +112,9 @@ export function computeLevers(s: State, now: number, ev: FullEvaluation, basis: 
   // null by its own design, so that one call stays here.
   if (ev.driveNow <= 0 && status !== 'SB') {
     const t = (status === 'ON' || status === 'D') && s.current ? Math.max(now, s.current.since + 1) : now;
-    const segs = pruneHistory(allSegments(s, t), t, cfg);
-    const offAt = again ? again.off : driveAgainAt(segs, { asOf: t, config: cfg }, 'OFF');
-    const sbAt = again?.sb ?? driveAgainAt(segs, { asOf: t, config: cfg }, 'SB');
+    const segs = pruneHistory(allSegments(s, t), t, againCfg);
+    const offAt = again ? again.off : driveAgainAt(segs, { asOf: t, config: againCfg }, 'OFF');
+    const sbAt = again?.sb ?? driveAgainAt(segs, { asOf: t, config: againCfg }, 'SB');
     if (offAt !== null && sbAt !== null && sbAt < offAt) {
       out.push({ id: 'L3', sbAt, offAt, pending: ev.shift.pendingSplitLeg ? legOf(ev.shift.pendingSplitLeg) : null });
     }
@@ -127,9 +128,9 @@ export function computeLevers(s: State, now: number, ev: FullEvaluation, basis: 
     if (!cycleBinds && ev.driveNow <= 0) {
       // Resting off duty, the hero's `again.off` is this same search on this same record
       // (t = now in both constructions); every other status keeps its own call.
-      const againAt = status === 'OFF' && again ? again.off : driveAgainAt(logged, { asOf: now, config: cfg }, 'OFF');
+      const againAt = status === 'OFF' && again ? again.off : driveAgainAt(logged, { asOf: now, config: againCfg }, 'OFF');
       if (againAt !== null && againAt - now <= 600) {
-        const resumed = evaluate([...logged, { status: 'OFF' as const, start: now, end: againAt }], { asOf: againAt, config: cfg });
+        const resumed = evaluateLive([...logged, { status: 'OFF' as const, start: now, end: againAt }], { asOf: againAt, config: cfg });
         cycleBinds = resumed.binding === 'CYCLE';
       }
     }
@@ -203,7 +204,7 @@ export function leverRule(l: Lever, ev: FullEvaluation): { rule: string; cite: s
       const p = l.pending;
       const head = p ? `Your ${dur(p.duration)} rest (${clock(p.start)}–${clock(p.end)}) is one half of a split pair. ` : '';
       return {
-        rule: `${head}Resting in the sleeper from now completes the other half sooner — 7 hours in a row in the berth, against 10 hours off duty. The pair's rests do not count against your ${win}-hour window.`,
+        rule: `${head}Resting in the sleeper from now completes the other half sooner — ${p ? dur(Math.max(420, 600 - p.duration)) : 'at least 7h'} straight in the berth (totaling 10h), against 10 hours off duty. Both paired rests stay out of your ${win}-hour window.`,
         cite: '49 CFR 395.1(g)',
         caveat: 'Log it exactly: the sleeper time has to be in the berth, in a row.',
       };
@@ -225,7 +226,7 @@ export function leverAfter(s: State, now: number, l: Lever): FullEvaluation | nu
   if (l.id !== 'L1' && l.id !== 'L2') return null;
   const st = l.id === 'L1' ? 'OFF' as const : l.status === 'SB' ? 'SB' as const : 'OFF' as const;
   const logged = loggedRecord(s, now);
-  return evaluate([...logged, { status: st, start: now, end: now + l.restMin }], { asOf: now + l.restMin, config: safeRulesConfig(s.config) });
+  return evaluateLive([...logged, { status: st, start: now, end: now + l.restMin }], { asOf: now + l.restMin, config: safeRulesConfig(s.config) });
 }
 
 /**
@@ -245,7 +246,7 @@ export function leverSplitPrefill(s: State, now: number, l: Lever): Partial<Spli
     const b1 = l.sbAt - now;
     if (b1 <= 0 || b1 > 600) return null;
     const logged = loggedRecord(s, now);
-    const at = evaluate([...logged, { status: 'SB' as const, start: now, end: l.sbAt }], { asOf: l.sbAt, config: safeRulesConfig(s.config) });
+    const at = evaluateLive([...logged, { status: 'SB' as const, start: now, end: l.sbAt }], { asOf: l.sbAt, config: safeRulesConfig(s.config) });
     return { b1, b1s: 'SB', drive: Math.min(at.driveNow, 660) };
   }
   return null;

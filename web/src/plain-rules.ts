@@ -76,12 +76,12 @@ export const PLAIN_RULES: readonly PlainRule[] = [
     id: 'adverse',
     title: 'Adverse driving conditions',
     keywords: 'weather snow ice sleet fog crash accident traffic road closure unexpected detour',
-    answer: 'Unexpected weather, road, or traffic conditions can give you up to 2 more hours of driving time and up to 2 more hours in the driving window.',
+    answer: 'Unexpected adverse weather or unusual road or traffic conditions can give you up to 2 more hours of driving time and up to 2 more hours in the driving window.',
     how: [
       'Use only the extra time you need to finish the run or reach a safe place for you, the truck, and the load. The exception applies when the conditions keep you from doing that safely within your normal daily limits.',
       'The conditions must be ones you didn’t know about and couldn’t reasonably know about before starting your duty day or driving after a qualifying rest. The same test applies to what your carrier knew or could reasonably know right before dispatch.',
     ],
-    watch: 'A backup the carrier already knew about before dispatch doesn’t qualify. The break rule and your 60- or 70-hour cycle still apply.',
+    watch: 'Routine rush hour, forecasted weather, detention, or a known backup before dispatch don’t qualify. The 30-minute break and your 60- or 70-hour cycle still apply.',
     cite: '49 CFR §§ 395.1(b)(1), 395.2',
     tool: 'legal',
   },
@@ -105,10 +105,10 @@ export const PLAIN_RULES: readonly PlainRule[] = [
     keywords: 'YM shunt yard jockey dock reposition gate private property terminal public road',
     answer: 'A qualifying yard move goes on the log as on duty, not driving. Think of moving the truck from a parking spot to a dock inside a restricted yard.',
     how: [
-      'FMCSA guidance treats moves within the confines of a yard as on-duty work. The time counts toward your cycle and does not stop your 14-hour window. If your carrier enables yard moves on your ELD, turn the category on at the start of the move and off when it ends.',
+      'FMCSA guidance treats moves inside a restricted yard as on-duty work. The time counts toward your cycle and does not stop your 14-hour window. If your carrier enables yard moves on your ELD, turn the category on before you move and off when it ends.',
     ],
-    watch: 'A road open to public traffic is outside the yard-move category, even if you’re only going a short distance.',
-    cite: '49 CFR §§ 395.2, 395.28(a)(1)(ii) · FMCSA yard-move guidance',
+    watch: 'Public roads and open-access lots like truck stops or fuel islands are outside the yard-move category, even for a short move.',
+    cite: '49 CFR § 395.28(a)(1)(ii), (a)(2) · FMCSA yard-move guidance',
     tool: 'legal',
   },
   {
@@ -146,8 +146,8 @@ export const PLAIN_RULES: readonly PlainRule[] = [
       'On each of your last 5 duty tours, you must have returned to your normal work reporting location and been released there. On the big day, report to work after 10 straight hours off, return to that same reporting location, and be released there within 16 hours of coming on duty.',
       'You can use it once in any 7 consecutive days. A 34-hour restart lets you use it again sooner if you still meet the other conditions.',
     ],
-    watch: 'If you use the separate non-CDL short-haul option, its own driving windows apply. The break and cycle rules that apply to you still apply on a big day.',
-    cite: '49 CFR §§ 395.1(o)(1)–(3), 395.1(e)(2), 395.3(a)(3), 395.3(b)–(c)',
+    watch: 'Non-CDL short-haul drivers can’t use this exception. Going past hour 14 ends your short-haul timecard and 30-minute break exemption for that day, and your cycle still applies.',
+    cite: '49 CFR §§ 395.1(o)(1)–(3), 395.1(e)(1)–(2), 395.3(a)(3), 395.3(b)–(c), 395.8',
     tool: 'legal',
   },
   {
@@ -218,7 +218,7 @@ export const PLAIN_RULES: readonly PlainRule[] = [
     answer: 'If you need a daily duty-status log but qualify for an ELD exception, your carrier can have you keep paper logs. If you qualify for the short-haul timecard exception that day, the carrier’s time records take the place of a daily log.',
     how: [
       'Your carrier can use paper if you need a daily log on 8 or fewer days in any 30-day period. Count days that require a log, including today if you need one.',
-      'Paper is also allowed in driveaway-towaway if the truck you drive is part of the shipment or the vehicle being transported is a motor home or recreational vehicle trailer. The rule covers vehicles with a pre-2000 model year on the registration based on the VIN. FMCSA guidance also covers engines older than model year 2000.',
+      'Paper is also allowed in driveaway-towaway if the truck you drive is part of the shipment or the vehicle being transported is a motor home or recreational vehicle trailer. The rule covers pre-2000 vehicles by VIN on the registration; FMCSA guidance looks to the engine model year — pre-2000 engines are exempt, while a 2000-or-newer engine requires an ELD.',
     ],
     watch: 'On the ninth day you need a log in that 30-day period, you need an ELD unless another exception applies. A malfunction that stops the ELD from recording or showing your hours is covered by the separate breakdown rule.',
     cite: '49 CFR §§ 395.1(e)(1)–(2), 395.8(a)(1)(i)–(ii), 395.34(a), 390.5 (driveaway-towaway) · FMCSA pre-2000 model year guidance',

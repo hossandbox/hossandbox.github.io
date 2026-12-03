@@ -23,13 +23,12 @@ import {
   LIMITS,
   carrierDayStart,
   cycleViolations,
-  evaluate,
   localToMinute,
   nextCarrierDayStart,
   normalize,
   restPeriods,
 } from '../../engine/src/index.ts';
-import { ZONE_LABELS, cycleParamsOf, dur, isValidTimeZone, zoneShort } from './store.ts';
+import { ZONE_LABELS, cycleParamsOf, dur, evaluateLive, isCurrentShiftShortHaulExempt, isValidTimeZone, zoneShort } from './store.ts';
 import { safeRulesConfig } from './carrierday.ts';
 
 export type ZoneEntryMode = 'local' | 'terminal';
@@ -484,7 +483,7 @@ function buildLegViews(
       breakWindow = {
         required: false,
         exemptShortHaul: true,
-        reason: 'Exempt under short-haul setting (§395.1(e))',
+        reason: 'Exempt only if the whole day meets short-haul limits (150 air miles, 14h — §395.3(a)(3)(ii), §395.1(e))',
         earliestStart: null,
         latestStart: null,
         minDriveBeforeBreak: 0,
@@ -568,7 +567,7 @@ function verifyFreshSchedule(
   const built = buildRunSegments(specs, candidateRollOut);
   const simSegments = [...lead, ...built.segs];
   const combined = [...logged, ...simSegments];
-  const ev = evaluate(combined, { asOf: built.end, config });
+  const ev = evaluateLive(combined, { asOf: built.end, config });
   const newViols = ev.violations.filter((v) => v.tentative || v.start >= now);
 
   // Strip any newly created 34-hour restart (ending after `now`) to test whether a plain 10h break suffices.
@@ -605,6 +604,7 @@ function verifyCurrentShift(
   now: number,
   config: RulesConfig,
   evNowChainLen: number,
+  curShortHaulExempt: boolean,
   driveMinutes: number,
   preTripMinutes: number,
   bufferedArrival: number,
@@ -622,9 +622,10 @@ function verifyCurrentShift(
     const preSeg: Segment[] = preTripMinutes > 0
       ? [{ status: 'ON', start: rollOut, end: wheels, tentative: true, note: 'Pre-trip' }]
       : [];
-    const evPre = evaluate([...logged, ...lead, ...preSeg], { asOf: wheels, config });
+    const evPre = evaluateLive([...logged, ...lead, ...preSeg], { asOf: wheels, config });
+    const preShortHaulExempt = isCurrentShiftShortHaulExempt(evPre);
     const breakRem = evPre.shift.breakRemaining;
-    if (!config.shortHaul && !withBreak && driveMinutes > breakRem) return null;
+    if (!preShortHaulExempt && !withBreak && driveMinutes > breakRem) return null;
 
     const specs: LegSpec[] = [{ driveMinutes, preTripMinutes, breakMinutes: brk }];
     const minBefore = withBreak ? Math.max(0, driveMinutes - LIMITS.BREAK_AFTER) : 0;
@@ -633,7 +634,7 @@ function verifyCurrentShift(
 
     const built = buildRunSegments(specs, rollOut, withBreak ? [minBefore] : undefined);
     const simSegments = [...lead, ...built.segs];
-    const ev = evaluate([...logged, ...simSegments], { asOf: built.end, config });
+    const ev = evaluateLive([...logged, ...simSegments], { asOf: built.end, config });
     const newViols = ev.violations.filter((v) => v.tentative || v.start >= now);
     if (newViols.length > 0) return null;
     // Never silently rely on a newly formed split-sleeper pair the driver didn't ask for.
@@ -641,11 +642,11 @@ function verifyCurrentShift(
     return { ok: true, rollOut, specs, maxDriveBeforeBreak: maxBefore, simSegments };
   };
 
-  if (config.shortHaul || driveMinutes <= LIMITS.BREAK_AFTER) {
+  if (curShortHaulExempt || driveMinutes <= LIMITS.BREAK_AFTER) {
     const direct = tryBreak(false);
     if (direct) return direct;
   }
-  return config.shortHaul ? null : tryBreak(true);
+  return curShortHaulExempt ? null : tryBreak(true);
 }
 
 /**
@@ -658,6 +659,7 @@ function findEarliestLegalRollOut(
   now: number,
   config: RulesConfig,
   evNowChainLen: number,
+  curShortHaulExempt: boolean,
   specs: LegSpec[],
   driveMinutes: number,
   preTripMinutes: number,
@@ -669,12 +671,12 @@ function findEarliestLegalRollOut(
 
   // 1. Can the driver legally roll RIGHT NOW on current shift clocks (single-shift)?
   if (specs.length === 1) {
-    const tryNow = verifyCurrentShift(logged, now, config, evNowChainLen, driveMinutes, preTripMinutes, now + runSpan);
+    const tryNow = verifyCurrentShift(logged, now, config, evNowChainLen, curShortHaulExempt, driveMinutes, preTripMinutes, now + runSpan);
     if (tryNow) return { rollOut: tryNow.rollOut, arrival: now + runSpan, needsRestart34: false };
     // Also check if a 30m break makes rolling at `now` legal when drive <= 8h on a mid-shift break clock
-    if (!config.shortHaul && specs[0].breakMinutes === 0) {
+    if (!curShortHaulExempt && specs[0].breakMinutes === 0) {
       const spanWithBrk = preTripMinutes + driveMinutes + LIMITS.BREAK_LEN;
-      const tryNowBrk = verifyCurrentShift(logged, now, config, evNowChainLen, driveMinutes, preTripMinutes, now + spanWithBrk);
+      const tryNowBrk = verifyCurrentShift(logged, now, config, evNowChainLen, curShortHaulExempt, driveMinutes, preTripMinutes, now + spanWithBrk);
       if (tryNowBrk) return { rollOut: tryNowBrk.rollOut, arrival: now + spanWithBrk, needsRestart34: false };
     }
   }
@@ -741,10 +743,14 @@ export function planRollout(input: RolloutInput): RolloutPlan {
   const entryTz = input.entryZoneMode === 'local' ? apptTz : homeTz;
 
   const { limit: cycleLimit, windowDays: cycleWindowDays } = cycleParamsOf(config);
-  const evNow = evaluate(logged, { asOf: now, config });
+  const evNow = evaluateLive(logged, { asOf: now, config });
+  const curShortHaulExempt = isCurrentShiftShortHaulExempt(evNow);
   const loggedRests = restPeriods(evNow.segments);
   const activeRestNow = loggedRests.find((r) => r.start <= now && r.end === now) ?? null;
   const isFreshEmpty = evNow.segments.length === 0;
+  const freshShortHaulExempt = (isFreshEmpty || (activeRestNow !== null && now - activeRestNow.start >= LIMITS.RESET))
+    ? curShortHaulExempt
+    : config.shortHaul;
 
   const earliestFreshRollOut = isFreshEmpty
     ? now
@@ -771,7 +777,7 @@ export function planRollout(input: RolloutInput): RolloutPlan {
   const dummyTime = formatDualTime(now, homeTz, apptTz);
   const emptyBreak: BreakWindow = {
     required: false,
-    exemptShortHaul: config.shortHaul,
+    exemptShortHaul: curShortHaulExempt,
     reason: 'Enter distance or drive hours to compute break window.',
     earliestStart: null,
     latestStart: null,
@@ -837,7 +843,7 @@ export function planRollout(input: RolloutInput): RolloutPlan {
   const appointment = formatDualTime(apptMin, homeTz, apptTz);
   const bufferedArrivalMin = apptMin - bufferMinutes;
   const bufferedArrival = formatDualTime(bufferedArrivalMin, homeTz, apptTz);
-  const specs = buildLegSpecs(driveMinutes, preTripMinutes, config.shortHaul);
+  const specs = buildLegSpecs(driveMinutes, preTripMinutes, freshShortHaulExempt);
 
   // Guard impossible 14-hour shift window (e.g., excessive pre-trip + drive)
   if (!specs) {
@@ -889,7 +895,7 @@ export function planRollout(input: RolloutInput): RolloutPlan {
     const latestShutdown = formatDualTime(shutdownMin, homeTz, apptTz);
     const rollOut = formatDualTime(targetRollOutMin, homeTz, apptTz);
     const wheelsRoll = formatDualTime(targetRollOutMin + specs[0].preTripMinutes, homeTz, apptTz);
-    const legs = buildLegViews(specs, targetRollOutMin, homeTz, apptTz, config.shortHaul);
+    const legs = buildLegViews(specs, targetRollOutMin, homeTz, apptTz, freshShortHaulExempt);
     const plannedArrival = legs[legs.length - 1].legEnd;
     const ptaMin = Math.max(apptMin, plannedArrival.minute) + dockMinutes;
     const pta = formatDualTime(ptaMin, homeTz, apptTz);
@@ -951,6 +957,7 @@ export function planRollout(input: RolloutInput): RolloutPlan {
       now,
       config,
       evNow.shift.chain.length,
+      curShortHaulExempt,
       driveMinutes,
       preTripMinutes,
       bufferedArrivalMin,
@@ -959,7 +966,7 @@ export function planRollout(input: RolloutInput): RolloutPlan {
       const rollOut = formatDualTime(curCheck.rollOut, homeTz, apptTz);
       const wheelsRoll = formatDualTime(curCheck.rollOut + preTripMinutes, homeTz, apptTz);
       const latestShutdown = formatDualTime(curCheck.rollOut - LIMITS.RESET, homeTz, apptTz);
-      const legs = buildLegViews(curCheck.specs, curCheck.rollOut, homeTz, apptTz, config.shortHaul, curCheck.maxDriveBeforeBreak);
+      const legs = buildLegViews(curCheck.specs, curCheck.rollOut, homeTz, apptTz, curShortHaulExempt, curCheck.maxDriveBeforeBreak);
       const plannedArrival = legs[0].legEnd;
       const ptaMin = Math.max(apptMin, plannedArrival.minute) + dockMinutes;
       const pta = formatDualTime(ptaMin, homeTz, apptTz);
@@ -1006,6 +1013,7 @@ export function planRollout(input: RolloutInput): RolloutPlan {
     now,
     config,
     evNow.shift.chain.length,
+    curShortHaulExempt,
     specs,
     driveMinutes,
     preTripMinutes,

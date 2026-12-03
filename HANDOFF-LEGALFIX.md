@@ -1,174 +1,163 @@
-# HANDOFF — Fix Round 1: Plan Tool #3 "Can I Legally Use It?" (`work-legalfix`)
+# HANDOFF — Clock 14 LEGALFIX Build (Neon Lane)
 
-- **Date:** 2026-11-23
-- **Tree:** `/home/lae/hos-build/work-legalfix` (base = `work-legal`, addressing Opus review `REVIEW-LEGAL.md`)
-- **Scope:** Regulatory/copy layer and clock-preview honesty in `web/src/legal.ts`, `LegalTab` in `web/src/app.tsx`, and pins in `web/test/dom/legal.mjs`. Zero changes outside `LegalTab` / `legal.ts` / `legal.mjs`.
-- **Status:** Implemented, built clean, stub swap-tested (`0/13`), PC Sign-label mutant verified caught, and verified across `TZ=America/Chicago` and `TZ=UTC`. Not deployed, not pushed.
-
----
-
-## 1. Hard Invariants Verified
-
-| Invariant | Command | Measured Result | Status |
-| :--- | :--- | :--- | :--- |
-| `web/src/store.ts` byte-identical | `git hash-object web/src/store.ts` | `1323046db6ba07b8c85805f89a103dc16f3776b5` | **PASS** |
-| `engine/` untouched | `find engine -type f -not -path '*/node_modules/*' \| sort \| xargs sha256sum \| sha256sum` | `0949296e6d02b6ce368e33e02e194426ef2b10c58fc4afc7c191f0fc6797208d` (identical to baseline) | **PASS** |
-| Zero new `<input type="time">` | `grep -c 'type="time"' web/src/app.tsx` + `LG9` + `smoke.mjs` | `3` (unchanged; `0` in `LegalTab`) | **PASS** |
-| Zero new `localStorage` keys | `logedit.mjs` F3 + `legal.mjs` LG9 | `extraKeys: []` | **PASS** |
-| Existing tools unchanged | `npm run smoke` (both TZs), `revisions`, `gemini` | Only `web/src/legal.ts`, `LegalTab` in `web/src/app.tsx`, and `web/test/dom/legal.mjs` modified | **PASS** |
+**Date:** 2026-12-03  
+**Tree:** `~/hos-build/work-legalfix`  
+**Builder:** Neon (Antigravity)  
+**Status:** **ALL VERIFICATION SUITES GREEN (0 FAILURES)** · Engine byte-identical · Handoff complete
 
 ---
 
-## 2. Per-Finding Changes (`file:line`)
+## ⚠ OPEN ENGINE-BOUNDARY QUESTIONS FOR OWNER (Hard Constraint: `engine/` Untouched)
 
-### MUST FIX
+Per the hard constraint, `engine/` was kept **100% byte-identical** (`0949296e6d02b6ce368e33e02e194426ef2b10c58fc4afc7c191f0fc6797208d`). Everything reachable outside `engine/` was implemented and verified; two engine-level residuals remain for a future engine-authorized pass:
 
-- **F1 — Editable ≤ 60-char ASCII ELD annotation templates & button rename**
-  - `web/src/legal.ts:449` (Adverse): `Unforeseen [crash/ice] closure [Hwy] MM [##] - 395.1(b)(1)` (**58 chars**, ASCII, `[` placeholders); updated `effectNote` at `L451` to instruct editing `[placeholders]` before saving on the ELD.
-  - `web/src/legal.ts:520` (PC): `Ordered off [shipper/receiver] - PC to nearest safe parking` (**59 chars**, ASCII, uses `[shipper/receiver]` instead of hard-coded `"receiver lot"`).
-  - `web/src/legal.ts:589` (Yard Move): `Private gated yard move at [facility/yard] - 395.28` (**51 chars**, ASCII, `[facility/yard]` placeholder).
-  - `web/src/legal.ts:680` (16-Hour): `16-hr Big Day, returning to [home terminal] - 395.1(o)` (**54 chars**, ASCII, `[home terminal]` placeholder).
-  - `web/src/app.tsx:8213`: renamed copy button label from `"Copy ELD annotation example"` to `"Copy template (edit before saving)"`.
-  - **New Pin:** `LG11` (`web/test/dom/legal.mjs:583`) asserts all four YES annotations are `<= 60` chars, pure ASCII, contain `[` and `]` placeholder tokens, PC uses `[shipper/receiver]` (never `"receiver lot"`), and the copy button reads `"Copy template (edit before saving)"`.
+1. **F-01 — Adverse Driving + 16-Hour Big Day Stacking (`engine/src/shift.ts:253–258`):**
+   - **Fixed outside `engine/`:**
+     - `web/src/app.tsx:1598–1613` (`toggleException`): toggling Adverse ON automatically clears 16-Hour on the same shift, and toggling 16-Hour ON automatically clears Adverse — drivers can no longer create a stacked state via the UI.
+     - `web/src/app.tsx:4261–4267` (`ExceptionsSheet`): if a legacy/imported save already carries both keys on the same shift, an explicit warning banner (`data-exceptions-stack-warn="1"`) tells the driver they do not stack past 16h, no carrier can authorize an 18h window, and to turn one off; the footnote also states do-not-stack.
+     - `web/src/legal.ts:268–343, 848–864`: `previewExceptionClock` strips the opposite shift key before computing previews so "Can I Legally Use It?" never previews an 18h window; `stackWarning` and YES explanations state the 16h federal cap and that no carrier can authorize 18h.
+     - `web/src/motel.ts:333–356`: strips Adverse when evaluating the 16-hour Big Day so Motel never projects an 18h window.
+   - **Remaining inside `engine/` (skipped per hard constraint):** `engine/src/shift.ts:253–258` (`shiftLimits`) still adds `+120` for `adverse` and `+120` for `sixteen` independently (`14h + 2h + 2h = 18h`). If a **legacy or imported JSON save** already has *both* `adverseShifts` and `sixteenHourShifts` set for the current shift (or if `evaluate()` is called directly with both keys active on one shift), `engine/src/shift.ts` will still return an 18h window to Now/Timeline/planners until the driver toggles one off in `ExceptionsSheet`.
+   - **Owner decision needed:** In the next engine-authorized patch, cap `window` at `16h` (`960` min) inside `engine/src/shift.ts:253–258` (and/or deduplicate overlapping shift keys in `sanitizeConfig`).
 
-- **F2 — Adverse Q1 §395.2 knowledge-timing anchor**
-  - `web/src/legal.ts:40`: updated Adverse home prompt to `"Unexpected crash closure or sudden ice after starting your day/dispatch? (+2h drive & window check)"`.
-  - `web/src/legal.ts:391-410`: reworded Q1 (`after_dispatch`) to require the condition was unknown (and not reasonably knowable) **before beginning this duty day or driving after the last qualifying rest** AND unknown to dispatch before sending the driver out. Kept Adverse at the **same question count (2 questions / 3 taps from tool home)** because both anchors are cleanly and unambiguously tested together.
-  - `web/src/legal.ts:395-396`: updated detail line to define qualifying rest per FMCSA FAQ 11 (`10-hr break, ≥7-hr sleeper, or the ≥2-hr split-sleeper leg (a 30-min break does NOT count)`).
-  - `web/src/legal.ts:404-406`: updated Q1 NO explanation and citation (`49 CFR §395.1(b)(1) · §395.2`) to cite the duty-day / qualifying-rest / dispatch anchors and explicitly note a 30-min break does not count.
-
-- **F3 — Cross-exception preview honesty (Adverse + 16-Hour stacking)**
-  - `web/src/legal.ts:103-105`: added `otherExceptionActive: 'adverse' | 'sixteen' | null`, `beforeLabel: string`, and `stackWarning: string | null` to `LegalClockPreview`.
-  - `web/src/legal.ts:237-302`: in `previewExceptionClock()`, checks `evRaw.shift.exceptionKeys.sixteen !== null` (for `adverse`) and `evRaw.shift.exceptionKeys.adverse !== null` (for `sixteen`). Sets `beforeLabel` to `"Before (16-hr day already on)"` or `"Before (Adverse already on)"` (instead of `"Before (standard)"`), and populates `stackWarning` (`"Stacking Adverse + 16-hour is NOT confirmed to allow an 18-hr window — check with your carrier before relying on anything past 16h."`) without suppressing the preview numbers (per Round 1 instructions while owner ruling is pending).
-  - `web/src/legal.ts:317-323`: parameterized `bindingNote` limit labels (`${after.windowLimit / 60}h`, `${after.driveLimit / 60}-hr`) so they match the actual active limits.
-  - `web/src/legal.ts:753-805`: in `evaluateLegalTree()`, dynamically aligns Adverse and 16-Hour YES `explanation` and `standingReminder` (and log-blocked window/drive text) with the actual before/after limits (`16h → 18h` when stacked) so verdict copy never contradicts the rendered preview with a flat `"14h → 16h"` claim.
-  - `web/src/app.tsx:8135, 8152-8159`: exposes `data-legal-other-exception`, renders `{v.preview.beforeLabel}` in the Before column (`data-legal-before-lbl="1"`), and renders `v.preview.stackWarning` in `.warnbox` (`data-legal-stack-warn="1"`).
-  - **New Pin:** `LG12` (`web/test/dom/legal.mjs:613`) pins Opus probes **P1** (`sixteen` with Adverse already on) and **P2** (`adverse` with 16-hr already on) in the rendered DOM against `evaluate()`.
-
-### SHOULD FIX
-
-- **F4 — Drive row relabel & expired-window `bindingNote`**
-  - `web/src/app.tsx:8173-8175`: relabeled the drive row (`data-legal-drive-label="1"`) from `"Drive deadline (...)"` to `"11-hr clock runs out (if nothing else stops you) ({before}h → {after}h)"`.
-  - `web/src/legal.ts:309-310`: added expired-window `bindingNote` when `after.windowRemaining === 0 || after.windowEnd <= after.asOf`: `"Your window ended at ${before.windowEndHM}; with the exception it ended at ${after.windowEndHM} — stop now."` Also added a `WINDOW_14` fallback branch at `L319-320` when `mustStopBy` does not move.
-  - **New Pin:** `LG13` (`web/test/dom/legal.mjs:671`) pins Opus probe **P9** (OFF Nov 10 00:00–10:00, ON Nov 10 10:00 → Nov 11 03:00, Adverse) confirming `Your window ended at 00:00; with the exception it ended at 02:00 — stop now.` plus the relabeled drive row and logged-record header.
-
-- **F5 — 16-Hour Q2 double-negative removal**
-  - `web/src/legal.ts:625-626`: reworded Q2 (`once_per_7`) from `"Have you NOT used..."` to `"Is this your FIRST 16-hour day in the last 7 days (or since your last 34-hr restart)?"` (preserving YES = qualifies, NO = already used).
-
-- **F6 — PC 2018-guidance rest condition & softened Q1 NO headline**
-  - `web/src/legal.ts:518-519`: added the 2018-guidance rest condition to PC YES `standingReminder`: `"Stop at the first reasonable safe parking spot, take your full required off-duty rest (e.g. 10 hours off) there before driving on duty again, and clearly annotate who ordered you off the lot and where you parked."`
-  - `web/src/legal.ts:471-473`: softened PC Q1 NO `headline` to `"This check only covers being moved off a lot — for other PC uses, see your carrier's PC policy."` and updated `explanation` to acknowledge purely off-duty personal travel (such as motel to restaurant).
-
-### SMALL COPY / PIN ITEMS
-
-- **N1 — LG3 Sign-label assertion & LG10 honest comment**
-  - `web/test/dom/legal.mjs:158, 289`: `readVerdict()` now extracts `signLabel` directly from `<span class="sign-word">` inside `<Sign>`, and `LG3` asserts `/VERIFY CARRIER POLICY/.test(v.signLabel)` (independent of `carrierWarn`). Verified via mutation run: mutating PC `verdictLabel` to `'YES'` now fails `LG3` (`12/13`, `MUT8_EXIT=1`).
-  - `web/test/dom/legal.mjs:525, 541-543`: updated `LG10`'s title and Fixture C comment to state honestly that `LG10` verifies `alreadyActiveOnLog === true` and `evaluate()` outcome parity, while the engine deduplicates/ignores duplicate keys so the no-double-add branch is outcome-true rather than independently mutant-observable.
-
-- **N3 — PC Q2 nearest / not bypassing phrasing**
-  - `web/src/legal.ts:483-496`: rephrased PC Q2 (`nearest_safe`), its detail line, and its NO explanation around going straight to the NEAREST reasonable safe parking and NOT bypassing closer open parking — dropping the absolute `"NOT heading toward home or the next pickup"` clause when the nearest parking lies in that direction.
-
-- **N5 — Property-carrying scope on 16-Hour tree**
-  - `web/src/legal.ts:58, 606, 615, 675, 679, 769, 798, 800`: added explicit `"property-carrying"` scope to the 16-Hour home prompt, Q1 detail/NO explanation, and YES/log-blocked verdict copy (`§395.1(o)` is property-carrying only).
-
-- **N6 — PC clock guidance note cleanup**
-  - `web/src/legal.ts:522`: dropped the `"unless it is part of a qualifying 10-hr reset or sleeper split"` clause from PC `clockGuidance`.
-
-- **N7 — Preview header clarifies logged record**
-  - `web/src/app.tsx:8144`: changed preview header (`data-legal-preview-head="1"`) from `"Live clock preview from your log"` to `"Live clock preview from your logged record"`.
+2. **F-07 — Short-Haul 30-Minute Break Exemption Past Hour 14 (`engine/src/shift.ts`):**
+   - **Fixed outside `engine/`:**
+     - Conditional copy updated in all three surfaces (`web/src/app.tsx:13301`, `web/src/motel.ts:607`, `web/src/rollout.ts:487`), stating the daily 150-air-mile / 14h-release conditions and citing `§395.3(a)(3)(ii)` alongside `§395.1(e)`.
+     - Motel behavior updated (`web/src/motel.ts:355, 398`): Big Day evaluation runs with `shortHaul: false` and sets `shortHaulExempt = !!cfg.shortHaul && !bigDayApplied`, so Motel does not suppress the mandatory 30-minute break when a 16-hour Big Day is applied.
+   - **Remaining inside `engine/` (skipped per hard constraint):** On the live shift (Now / Timeline / WhySheet / engine-backed planners), `engine/src/shift.ts` still suppresses the 30-minute break (`breakRemaining = Infinity`) whenever `config.shortHaul === true`, even if `sixteenHourShifts` is toggled ON for the shift or elapsed window passes 14h.
+   - **Owner decision needed:** In the next engine-authorized patch, end the `shortHaul` break suppression inside `engine/src/shift.ts` whenever the shift uses `sixteenHourShifts` or exceeds 14 hours.
 
 ---
 
-## 3. Pin List (`web/test/dom/legal.mjs`) — 13 Pins (`LG1`–`LG13`)
+## 1. Engine Aggregate SHA-256 Confirmation
 
-### New Pins Added
+Command (`computeEngineAggregateSha256` from `web/test/dom/startup.mjs` / `find engine -type f -not -path '*/node_modules/*' | sort | xargs sha256sum | sha256sum`):
 
-| Pin | Line | What It Verifies |
-| :--- | :--- | :--- |
-| **`LG11`** | `L583` | **F1:** All four YES annotations (Adverse, PC, Yard Move, 16-Hour) are `<= 60` chars, pure ASCII, contain `[` and `]` placeholder tokens, PC uses `[shipper/receiver]` (never `"receiver lot"`), and copy button reads `"Copy template (edit before saving)"`. |
-| **`LG12`** | `L613` | **F3 (Opus probes P1 & P2):** Cross-exception previews (`sixteen` with Adverse active; `adverse` with 16-hr active) render honest Before labels (`"Before (Adverse already on)"` / `"Before (16-hr day already on)"`), `.warnbox` stacking caveat, non-contradictory `16h → 18h` verdict copy, and un-suppressed numbers matching `evaluate()`. |
-| **`LG13`** | `L671` | **F4 (Opus probe P9):** Expired-window log (OFF Nov 10 00:00–10:00, ON Nov 10 10:00 → Nov 11 03:00, Adverse) emits `"Your window ended at 00:00; with the exception it ended at 02:00 — stop now."` in `bindingNote` (both API and rendered DOM), relabeled `"11-hr clock runs out (if nothing else stops you)"` drive row, and `"from your logged record"` header. |
-
-### Changed Existing Pins (All Listed)
-
-| Pin | Line | What Changed & Why |
-| :--- | :--- | :--- |
-| **`LG1`** | `L205` | Updated expected Adverse annotation to the F1 editable template (`Unforeseen [crash/ice] closure [Hwy] MM [##] - 395.1(b)(1)`), plus added assertions for `"Copy template (edit before saving)"` (F1), `"from your logged record"` (N7), `"Before (standard)"` (F3), and `"11-hr clock runs out (if nothing else stops you)"` (F4). |
-| **`LG2`** | `L248` | Expanded Q1 assertions for F2: verifies Q1 text, detail line, and Q1 NO explanation/citation cover the §395.2 duty-day / qualifying-rest (10-hr, ≥7-hr sleeper, ≥2-hr split; 30-min break does NOT count) and dispatch anchors. |
-| **`LG3`** | `L280` | Strengthened per N1 to assert `/VERIFY CARRIER POLICY/` directly on the `<Sign>` label (`v.signLabel`, `.sign-word`); added F6 rest-condition check (`full required off-duty rest ... before driving on duty again`), F1 `[shipper/receiver]` check, and N6 negative check (`!/unless it is part of/`). |
-| **`LG4`** | `L311` | Expanded for F6 + N3: asserts softened Q1 NO headline (`"This check only covers being moved off a lot — for other PC uses, see your carrier's PC policy."`) and N3 Q2 phrasing (`NEAREST reasonable safe parking` / `NOT bypassing closer open parking`, without `NOT heading toward home or the next pickup`). |
-| **`LG7`** | `L383` | Expanded for F5 + N5: asserts Q2 exact positive text (`"Is this your FIRST 16-hour day in the last 7 days (or since your last 34-hr restart)?"`) and `property-carrying` scope on Q1 detail and verdict explanation. |
-| **`LG10`** | `L525` | Updated pin title & Fixture C comment per N1 to state honestly that `alreadyActiveOnLog` and `evaluate()` outcome parity are asserted while duplicate keys are deduplicated inside the engine (no assertions weakened or faked). |
-
-*(Unchanged pins: **`LG5`** `L339`, **`LG6`** `L363`, **`LG8`** `L453`, **`LG9`** `L478` — all continue to pass unmodified.)*
+| Checkpoint | Aggregate SHA-256 | Match |
+| --- | --- | --- |
+| Expected | `0949296e6d02b6ce368e33e02e194426ef2b10c58fc4afc7c191f0fc6797208d` | — |
+| Before verification | `0949296e6d02b6ce368e33e02e194426ef2b10c58fc4afc7c191f0fc6797208d` | **BYTE-IDENTICAL** |
+| After verification | `0949296e6d02b6ce368e33e02e194426ef2b10c58fc4afc7c191f0fc6797208d` | **BYTE-IDENTICAL** |
 
 ---
 
-## 4. Fail-Before Stub Swap-Test & Mutation Check
+## 2. Per-Item Disposition — All 22 Consolidated Fixes (§4.1) & Items 2–6
 
-### Stub Swap-Test (Minimal Stub for `web/src/legal.ts`)
+### 2.1 Item 1 — The 22 Consolidated Legal/Copy Fixes (`AUDIT-COMPARISON.md §4.1`)
 
-Bundling `web/test/dom/legal.mjs` with `web/src/legal.ts` swapped for a minimal placeholder stub fails **all 13 pins (`0/13`, `STUB_EXIT=1`)**:
+| # | Severity | Audit ID(s) | Status | Files & Lines Touched | Summary of Change |
+| --- | --- | --- | --- | --- | --- |
+| 1 | CRITICAL | Argon F-01 (Opus #1, #13) | **Partially done (all non-engine done; engine cap flagged above)** | `web/src/app.tsx:1598–1613, 4261–4267`; `web/src/legal.ts:268–343, 848–864`; `web/src/motel.ts:333–356` | Made `toggleException` mutually exclusive on the same shift; added stacking warning banner + do-not-stack footnote in `ExceptionsSheet`; stripped opposite exception in `legal.ts` preview and `motel.ts` Big Day evaluation; replaced stacking copy with federal 16h cap & no-carrier-authority wording. `engine/src/shift.ts:253–258` untouched per hard constraint. |
+| 2 | HIGH | Argon F-02 (Opus #5, #9) | **Done** | `web/src/legal.ts:527–529, 577–584` | Rewrote PC Q1 ("relieved from work after loading or unloading and forced off the shipper/receiver lot (or told to move by a safety official)") & detail; headline → "Allowed under FMCSA guidance — VERIFY CARRIER POLICY before using PC."; standing reminder adds "Select PC on your ELD before moving". |
+| 3 | HIGH | Argon F-03 (Opus #4) | **Done** | `web/src/legal.ts:446, 477–499` | Added Question 3 (`id: 'causation'`) checking whether the run could safely finish within normal 11/14 limits without the unexpected delay; attributed 30-min break non-qualifying rule to `FMCSA 2020 HOS FAQ Q11` (`legal.ts:446`). |
+| 4 | HIGH | Argon F-04 (Opus #3) | **Done** | `web/src/app.tsx:4267` | Replaced `ExceptionsSheet` footnote with post-2020 driver/rest/dispatch knowledge test + "use only the time you need" + full §395.1(o) conditions (10h off, 5 prior home-terminal releases, release within 16h, once per 7 days) + do-not-stack sentence. |
+| 5 | HIGH | Argon F-05 (Opus #12) | **Done** | `web/src/legal.ts:670–682, 713–724, 740–742` | Restored "released from duty" in Q1/Q3, 10 straight/consecutive hours off in Q3 & detail, §395.1(e)(2) non-CDL ineligibility in Q3 detail & YES explanation, and loss of §395.1(e)(1) log/30-min-break exemption past hour 14 in YES explanation. |
+| 6 | HIGH | Argon F-06 (Opus #7) | **Done** | `web/src/plain-rules.ts:149–150` | Updated Plain Rules #11 (`sixteen-hour`) `watch` ("Non-CDL short-haul drivers can’t use this exception. Going past hour 14 ends your short-haul timecard and 30-minute break exemption for that day, and your cycle still applies.") and `cite` (added `395.1(e)(1)–(2)`, `395.8`). |
+| 7 | HIGH | Argon F-07 (Opus #2, #21) | **Partially done (copy + Motel done; live-shift engine suppression flagged above)** | `web/src/app.tsx:13301`; `web/src/motel.ts:355, 398, 607`; `web/src/rollout.ts:487` | Updated all three copy surfaces with daily 150-air-mile / 14h-release conditions and `§395.3(a)(3)(ii)` + `§395.1(e)` cites; Motel enforces the 30-min break when Big Day is applied (`shortHaul: false` and `shortHaulExempt = !!cfg.shortHaul && !bigDayApplied`). Live-shift `engine/src/shift.ts` global `shortHaul` suppression untouched per hard constraint. |
+| 8 | HIGH | Argon F-08 (C3) | **Done** | `web/src/levers.ts:206` | Replaced hard-coded `7h` in Lever L3 rule sentence with dynamic `${p ? dur(Math.max(420, 600 - p.duration)) : 'at least 7h'} straight in the berth (totaling 10h)`. |
+| 9 | HIGH | Argon F-09 (Opus #10) | **Done** | `web/src/legal.ts:610–611, 631–632, 641–658` | Reattributed Yard Move definition to FMCSA yard-move guidance with citation `49 CFR §395.28(a) (ELD category) · FMCSA yard-move guidance`; set `verifyCarrierPolicy: true`, `verdictLabel: 'YES — VERIFY CARRIER POLICY'`, `tone: 'warn'`, `sign: 'warn'`; added `carrierPolicyWarning` and "Select Yard Move on your ELD BEFORE moving" standing reminder. |
+| 10 | HIGH | Argon F-10 (C6) | **Done** | `web/src/plain-rules.ts:108–111` | Updated Plain Rules #8 (`yard-move`): `how` → "before you move", `watch` adds public truck stops / fuel islands, `cite` → `49 CFR § 395.28(a)(1)(ii), (a)(2) · FMCSA yard-move guidance` (removed erroneous `§ 395.2`). |
+| 11 | HIGH | Argon F-12 | **Done** | `web/src/app.tsx:10122–10123` | Fixed quick-jump chip tree IDs: `'ym'` → `'yard'`, `'bigday'` → `'sixteen'`. |
+| 12 | MEDIUM | Argon F-15 (Opus #11) | **Done** | `web/src/motel.ts:46–47` | Replaced `MOTEL_BIG_DAY_WARNING` to require 10h straight off before starting, returning and being released at normal reporting location on previous 5 duty tours and within 16h today, once in 7 days (or after a 34h restart), driving stays 11h. |
+| 13 | MEDIUM | Opus #16 | **Done** | `web/src/legal.ts:552, 567` | Removed unsourced "top/leading CVSA/roadside citation" statistics from PC Q2 detail and NO `effectNote`; adopted Opus #16 wording ("stop at the FIRST reasonable safe spot — bypassing closer open parking isn't PC" / "Misused PC can be cited as a false log."). |
+| 14 | MEDIUM | Argon F-16 (C5) | **Done** | `web/src/app.tsx:5276–5279` | Replaced `SUB_HINT.PC` (adds "relieved of work", personal use only, 2018 guidance, carrier restriction) and `SUB_HINT.YM` (restricted yard off public roads, FMCSA guidance, carrier ELD enablement under §395.28). |
+| 15 | MEDIUM | Argon F-17 (C4) | **Done** | `web/src/app.tsx:5308` | Replaced `breakHint` off-duty line: "Off duty means relieved of all duty and responsibility for the truck and load, and free to use the time as you choose (FMCSA guidance) — a paid break can still be off duty." |
+| 16 | MEDIUM | Argon F-18 | **Done** | `web/src/app.tsx:6777, 6779, 6808, 6967` | Added "totaling at least 10 hours" to split-plan caveat (`app.tsx:6967`) and "straight" to 7h sleeper berth lines (`app.tsx:6777, 6779, 6808`). |
+| 17 | MEDIUM | Argon F-19 | **Done** | `web/src/app.tsx:4218, 4248` | Updated `WhySheet` 14-hour row to anchor-based wording during an active split (`since ${clock(sh.anchor)} (end of your first paired rest)`), and updated footer cite to `Rules: 49 CFR Part 395. Your ELD is your official record.`. |
+| 18 | MEDIUM | Argon F-21 (C8) | **Done** | `web/src/plain-rules.ts:221` | Updated Plain Rules #17 (`paper-logs`): clarifies FMCSA guidance looks to engine model year — pre-2000 engines are exempt, while a 2000-or-newer engine requires an ELD. |
+| 19 | MEDIUM | Argon F-13 | **Done** | `web/src/app.tsx:307–309, 13285` | Added Settings → Rules scope line (`data-rules-scope="1"`, `app.tsx:13285`) and inline `TimeZoneField` note (`data-tz-scope-note="1"`, `app.tsx:307–309`) whenever an Alaska, Hawaii, or Canadian home-terminal zone is selected. |
+| 20 | LOW | Argon F-22 (Opus #15) | **Done** | `web/src/eldguides.ts:625` | Updated generic ELD guide display claim: "Every FMCSA-registered ELD must be able to show your 24-hour log for today and the past 7 days; most also show your HOS clocks." |
+| 21 | LOW | Argon F-23 (C2 / Opus #6) | **Done** | `web/src/legal.ts:64, 396` | Changed Safe Haven terminology from "Class" to "Division 1.1–1.3 / Division 1.1, 1.2, or 1.3 explosives" and included the compatible "for any load" tightening. |
+| 22 | LOW | Argon F-24 (C7) | **Done** | `web/src/plain-rules.ts:79, 84` | Added "adverse" / "unusual" qualifiers to Plain Rules #6 (`adverse`) answer and added non-qualifying examples ("Routine rush hour, forecasted weather, detention, or a known backup before dispatch don’t qualify.") to `watch`. |
 
-```text
-FAIL  LG1. Adverse Driving YES: §395.1(b)(1), editable ELD template, advisory line, and live must-stop matches evaluate() directly
-FAIL  LG2. Adverse Driving NO paths: Q1=NO (§395.2 duty-day/qualifying-rest & dispatch anchor) and Q2=NO (foreseeable/rush hour/full lot) end immediately at NO
-FAIL  LG3. Personal Conveyance YES: Sign label itself carries VERIFY CARRIER POLICY, warning box, 2018 rest condition, FMCSA 2018 PC cite, clean guidance clock note, advisory line
-FAIL  LG4. Personal Conveyance NO paths: softened Q1=NO headline, N3 nearest/not-bypassing Q2 wording, and immediate NO termination
-FAIL  LG5. Yard Move YES: §395.28, standing reminder that YM is ON duty (burns 14-hr & 70-hr, spares 11-hr drive), guidance clock note, advisory line
-FAIL  LG6. Yard Move NO paths: Q1=NO (public truck stop / fuel island) and Q2=NO (public road) end immediately at NO
-FAIL  LG7. 16-Hour Short-Haul YES: §395.1(o) property-carrying scope, non-double-negative Q2, 11-hr drive does NOT expand, preview matches evaluate(), plus §395.1(o)(3) log block
-FAIL  LG8. 16-Hour Short-Haul NO paths: Q1=NO (5 tours), Q2=NO (used in 7d), Q3=NO (not returning tonight) each end immediately at NO
-FAIL  LG9. Safe Haven (§397.5 explosives-only) static card from tool home, advisory line on home & card, Plan hub 10th item, zero <input type="time">, zero new storage keys
-FAIL  LG10. Engine preview honesty: direct evaluate() parity on drive-bound (16h does not move mustStopBy), cycle-bound, and already-active adverse (flag & outcome parity)
-FAIL  LG11. F1 ELD annotation templates: all four YES annotations <= 60 chars, ASCII-only, contain "[" placeholder, PC uses [shipper/receiver], copy button labels template
-FAIL  LG12. F3 cross-exception preview (P1 sixteen+Adverse on, P2 adverse+16h on): honest Before label, stacking warnbox, non-contradictory verdict copy, numbers preserved vs evaluate()
-FAIL  LG13. F4 expired-window probe (P9): 17h on-duty adverse preview emits ended-at-HH:MM stop-now bindingNote and relabeled 11-hr drive row
+### 2.2 Items 2–6 & Exclusions
 
-0/13 legal pins passed
-STUB_EXIT=1
+| Item | Status | Files & Lines Touched | Details |
+| --- | --- | --- | --- |
+| **Item 2 — F-01 Owner Ruling** | **Partially done (all non-engine done; engine flagged at top)** | `web/src/app.tsx:1598–1613, 4261–4267`; `web/src/legal.ts:268–343, 848–864`; `web/src/motel.ts:333–356` | Mutual-exclusion toggle + warning banner + 16h preview cap + do-not-stack/no-carrier-authority copy across all non-engine surfaces. `engine/src/shift.ts:253–258` untouched per hard constraint. |
+| **Item 3 — FLAG-01 Owner Ruling (UPS removal)** | **Done** | `web/src/eldguides.ts:623, 625` | Removed `'ups'` from generic ELD aliases (`:623`) and `"UPS, "` from generic guide notice (`:625`). Kept `FedEx`, `Walmart`, `JB Hunt` untouched as instructed. Zero `"UPS"` mentions remain in user-facing copy. |
+| **Item 4 — Approved Disclosure & Terms (Verbatim)** | **Done** | `web/src/driver-ui.tsx:12–120`; `web/src/app.tsx:12591, 13377–13380`; `web/src/plain-rules-ui.tsx:17`; `web/src/legal.ts:24–25`; `web/public/styles.css:4149–4154` | **Section A** (`CLOCK14_DISCLOSURE_PARAGRAPHS` / `DisclosureModal`, `driver-ui.tsx:12–60`): verbatim heading `"Before you start"`, 5 paragraphs, single `"Understood"` button, existing once-on-first-run mechanics preserved.<br>**Section B** (`TermsOfUse`, `driver-ui.tsx:63–120`): verbatim Terms of Use rendered in Settings → About (`app.tsx:13377–13380`); old `CLOCK14_DISCLAIMER_TEXT` paragraph and duplicate `data-scope-line="1"` removed; `.terms-of-use` styling added (`styles.css:4149–4154`). Bracketed release placeholders (`[Insert Release Date]` and `[Insert Publisher's Governing State Before Release]`) preserved verbatim for pre-release substitution.<br>**Section C:** C.1 Plain Rules header (`plain-rules-ui.tsx:17`), C.2 `LEGAL_ADVISORY_LINE` (`legal.ts:24–25`), C.3 LoadCheckTab verdict line (`app.tsx:12591`, `data-load-estimate-note="1"`), all verbatim. |
+| **Item 5 — Icon Background Recolor** | **Done** | `web/public/icon-192.png`, `web/public/icon-512.png`, `web/public/icon-maskable-512.png` (and rebuilt into `web/dist/`) | Sampled exact splash/manifest navy `#06112e` (`web/public/manifest.webmanifest:9–10`, `web/public/index.html:65`). Recolored bright-blue outer background to `#06112e` on all three PNG icon assets while preserving truck/clock artwork. Verified corner RGB `#06112e` on all 3 icons in both `web/public/` and `web/dist/`. |
+| **Item 6 — Header Pill Overlap Fix** | **Done (reproduced & proven)** | `web/public/styles.css:1168–1170` | See Section 3 below for full reproduction + proof table across `412×915` and `360×640` at `1.0×`–`2.0×` font scales. |
+| **Excluded — Argon F-11 (`BUG_REPORT_EMAIL`)** | **Untouched (per brief)** | `web/src/app.tsx:408` | Left `BUG_REPORT_EMAIL` mailto completely untouched until replacement account exists. |
+| **Standing Fences** | **Verified** | All touched files | 4 allowed `localStorage` keys unchanged (`ST3`/`NP5`); zero new `input[type=time]` (shared `ClockPick` only); zero owner/employer names in user-facing copy; trial/pricing stub untouched (`price` 19/19); `intro-3s.mp4` byte-identical (`444,750 B`). |
+
+---
+
+## 3. Item 6 — Header Pill Overlap Reproduction & Proof
+
+### Reproduction (Real Chromium, `412×915`, `On Duty · 1h 58m`, `00:20` clock)
+The pre-fix `@media (max-width: 380px)` single-line ellipsis rule did not apply at `412px`, leaving `.top-row > .pill` with `display: inline-flex; white-space: normal; overflow: visible; line-height: 1.25;`. When Android text scaling enlarges header font sizes at `412×915`:
+- `1.0×` (`14px`): `pillRect` = `129.4 × 40px` (normal).
+- `1.3×` (`18.2px`): pill wrapped to 5 lines, ballooning to **`93px`** tall.
+- `1.5×` (`21px`): pill narrowed to `89.5px` wide × **`107px`** tall.
+- `1.75×` (`24.5px`): pill narrowed to `l:12..r:81.6` (`69.6 × 124.5px`), `clockRect.left = 89.6px`, and unclipped pill text reached **`rawTextRight = 99.9px`**, directly colliding into the clock by **`+10.3px`** (`collidesClock: true`).
+
+### Fix (`web/public/styles.css:1168–1170`)
+Promoted single-line ellipsis clipping for `.top-row > .pill` to apply at **all viewport widths** (not just `<=380px`):
+```css
+/* Field report 2026-12-03: keep the header status pill strictly one line and clipped with ellipsis at all widths so enlarged Android font scaling can never collide with the clock. */
+.top-row > .pill { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 38px; max-width: 100%; }
+.top-row > .pill::before { display: inline-block; vertical-align: middle; margin: -2px 8px 0 0; }
 ```
 
-### Targeted N1 Mutant Verification (Opus Mutant #8)
+### Proof on Shipped `web/dist/` (Real Chromium, `412×915` & `360×640`, `1.0×`–`2.0×`)
 
-Mutating PC `verdictLabel: 'YES — VERIFY CARRIER POLICY'` → `'YES'` is now caught directly by `LG3`:
-
-```text
-FAIL  LG3. Personal Conveyance YES: Sign label itself carries VERIFY CARRIER POLICY, warning box, 2018 rest condition, FMCSA 2018 PC cite, clean guidance clock note, advisory line
-12/13 legal pins passed
-MUT8_EXIT=1
-```
-
----
-
-## 5. Dual-Timezone Verification Results
-
-| Suite | `TZ=America/Chicago` | `TZ=UTC` | Notes |
-| :--- | :--- | :--- | :--- |
-| **Web Build (`cd web && npm run build`)** | **PASS** (`tsc --noEmit` 0 err, `dist/app.js 482.6kb`) | — | Clean build after final edits |
-| **Engine (`cd engine && npm test`)** | **PASS** (**108/108**) | **PASS** (**108/108**) | 0 failures in both TZs |
-| **Full Smoke + DOM (`cd web && npm run smoke`)** | **PASS** (exit 0) | **PASS** (exit 0) | `typecheck`, `contrast` (44/44 day, 44/44 night), `nightlight`, `ocr-bundle` (pass 1+2), `smoke.mjs`, plus all 13 DOM lanes: |
-| ↳ `dom/yesback.mjs` | **PASS** (6/6) | **PASS** (6/6) | via `npm run smoke` |
-| ↳ `dom/c1flush.mjs` | **PASS** (39/39) | **PASS** (39/39) | via `npm run smoke` |
-| ↳ `dom/adjuststart.mjs` | **PASS** (30/30) | **PASS** (30/30) | via `npm run smoke` |
-| ↳ `dom/scrub.mjs` | **PASS** (30/30) | **PASS** (30/30) | via `npm run smoke` |
-| ↳ `dom/c3.mjs` | **PASS** (46/46) | **PASS** (46/46) | via `npm run smoke` |
-| ↳ `dom/c3relaunch.mjs` | **PASS** (3/3) | **PASS** (3/3) | via `npm run smoke` |
-| ↳ `dom/logedit.mjs` | **PASS** (37/37) | **PASS** (37/37) | via `npm run smoke` |
-| ↳ `dom/cascade.mjs` | **PASS** (16/16) | **PASS** (16/16) | via `npm run smoke` |
-| ↳ `dom/rescue.mjs` | **PASS** (11/11) | **PASS** (11/11) | via `npm run smoke` |
-| ↳ `dom/stack.mjs` | **PASS** (15/15) | **PASS** (15/15) | via `npm run smoke` |
-| ↳ `dom/motel.mjs` | **PASS** (13/13) | **PASS** (13/13) | via `npm run smoke` |
-| ↳ `dom/legal.mjs` | **PASS** (**13/13**) | **PASS** (**13/13**) | `LG1`–`LG13` all green in both TZs |
-| ↳ `dom/carrierday.mjs` | **PASS** (9/9) | **PASS** (9/9) | via `npm run smoke` |
-| **`dom/revisions.mjs`** | **PASS** (**89/89**) | 88/89 (known pre-existing `W2` host-TZ seed per `HANDOFF-LEGAL.md`) | All Plan-hub & room-dissolve pins pass in both TZs |
-| **`dom/gemini.mjs`** | **PASS** (**20/20**) | **PASS** (**20/20**) | Clean in both TZs |
+| Viewport | Font Scale | Status | `pillRect` (`l..r`, `w×h`) | `clockRect.l` | Pill→Right Gap | Collides Clock? | Doc X Overflow |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `412×915` | `1.0×` (`14px`) | On Duty · 1h 58m | `12..141.4` (`129.4×40`) | `149.4` | `8.0px` | **No** | `0` |
+| `412×915` | `1.25×` (`17.5px`) | On Duty · 1h 58m | `12..121.5` (`109.5×40`) | `129.5` | `8.0px` | **No** | `0` |
+| `412×915` | `1.35×` (`18.9px`) | On Duty · 1h 58m | `12..113.5` (`101.5×40`) | `121.5` | `8.0px` | **No** | `0` |
+| `412×915` | `1.5×` (`21px`) | On Duty · 1h 58m | `12..101.5` (`89.5×40`) | `109.5` | `8.0px` | **No** | `0` |
+| `412×915` | `1.75×` (`24.5px`) | On Duty · 1h 58m | `12..81.6` (`69.6×40`) | `89.6` | `8.0px` | **No** | `0` |
+| `412×915` | `2.0×` (`28px`) | On Duty · 1h 58m | `12..61.7` (`49.7×40`) | `69.7` | `8.0px` | **No** | `0` |
+| `412×915` | `1.5×` (`21px`) | Off Duty (PC) · 10h 15m | `12..101.5` (`89.5×40`) | `109.5` | `8.0px` | **No** | `0` |
+| `412×915` | `1.5×` (`21px`) | On Duty (YM) · 1h 45m | `12..101.5` (`89.5×40`) | `109.5` | `8.0px` | **No** | `0` |
+| `360×640` | `1.0×` (`14px`) | On Duty · 1h 58m | `12..89.4` (`77.4×42`) | `97.4` | `8.0px` | **No** | `0` |
+| `360×640` | `1.25×` (`17.5px`) | On Duty · 1h 58m | `12..69.5` (`57.5×42`) | `77.5` | `8.0px` | **No** | `0` |
+| `360×640` | `1.35×` (`18.9px`) | On Duty · 1h 58m | `12..61.5` (`49.5×42`) | `69.5` | `8.0px` | **No** | `0` |
+| `360×640` | `1.5×` (`21px`) | On Duty · 1h 58m | `12..49.5` (`37.5×42`) | `57.5` | `8.0px` | **No** | `0` |
+| `360×640` | `1.75×` (`24.5px`) | On Duty · 1h 58m | `12..38.0` (`26.0×42`) | `46.0` | `8.0px` | **No** | `0` |
+| `360×640` | `2.0×` (`28px`) | On Duty · 1h 58m | `12..38.0` (`26.0×42`) | `46.0` | `8.0px` | **No** | `0` |
+| `360×640` | `1.5×` (`21px`) | Off Duty (PC) · 10h 15m | `12..49.5` (`37.5×42`) | `57.5` | `8.0px` | **No** | `0` |
+| `360×640` | `1.5×` (`21px`) | On Duty (YM) · 1h 45m | `12..49.5` (`37.5×42`) | `57.5` | `8.0px` | **No** | `0` |
 
 ---
 
-## 6. Files Modified / Created
+## 4. Full Local Verification Matrix (Sequential, Foreground)
 
-- **Modified:** `web/src/legal.ts` (`d1010a6e849c373b94f72f3e5b54fe0701abd8b4`)
-- **Modified:** `web/src/app.tsx` (`a85bf7acfc18e223329a5ed5035f70056ff432cd`, `LegalTab` only)
-- **Modified:** `web/test/dom/legal.mjs` (`17db01531df3bc8da7297357745cfaa122b81c44`)
-- **Created:** `HANDOFF-LEGALFIX.md`
+All suites ran sequentially in the foreground against `~/hos-build/work-legalfix/web` (browser suites with `HOS_BROWSER=/usr/bin/chromium HOS_PLAYWRIGHT=/home/lae/.hermes/hermes-agent` against `web/dist/`):
+
+| # | Suite | Command | Result | Pass / Fail Counts |
+| --- | --- | --- | --- | --- |
+| 1 | **Build** | `npm run build` | **PASS** (exit 0) | `tsc --noEmit` clean; `dist/app.js` 776,919 B (`758.7kb`); `dist/styles.css` 235,585 B; `dist/index.html` 174,486 B; `dist/intro-3s.mp4` 444,750 B |
+| 2 | **Smoke (UTC)** | `TZ=UTC npm run smoke` | **PASS** (exit 0) | `typecheck` OK · `contrast` 44/44 × 3 themes (day/night/wind-down) · `nightlight` OK · `ocr-bundle` OK (2 passes) · `smoke.mjs` OK · **all 25 DOM suites pass (0 fail):** `yesback` OK, `c1flush` 6/6, `adjuststart` 39/39, `scrub` 30/30, `c3` 46/46, `c3relaunch` 3/3, `logedit` 37/37, `cascade` 16/16, `rescue` 11/11, `stack` 15/15, `motel` 13/13, `legal` 15/15, `flip` 12/12, `miles` 11/11, `carrierday` 9/9, `myweek` 20/20, `drivers` 23/23, `drivers-relaunch` 9/9, `logpatch` 8/8, `nopin` 5/5, `landscape` 7/7, **`startup` 6/6**, `eldcopy` 3/3, **`price` 19/19**, `planclean` 5/5 |
+| 3 | **Smoke (America/Chicago)** | `TZ=America/Chicago npm run smoke` | **PASS** (exit 0) | `typecheck` OK · `contrast` 44/44 × 3 themes · `nightlight` OK · `ocr-bundle` OK · `smoke.mjs` OK · **all 25 DOM suites pass (0 fail):** identical counts to UTC above (`startup` 6/6, `price` 19/19, `legal` 15/15, `motel` 13/13, `planclean` 5/5, etc.) |
+| 4 | **Auditfix (Chromium)** | `TZ=America/Chicago node test/dom/auditfix.mjs` | **PASS** (exit 0) | **194 pass, 0 fail** (`AUDITFIX OK`) |
+| 5 | **Polish (Chromium)** | `npm run polish` | **PASS** (exit 0) | **295 pass, 0 fail** (`POLISH OK`) |
+| 6 | **Layout (Chromium)** | `npm run layout` | **PASS** (exit 0) | **468 pass, 0 fail** (`LAYOUT OK`) |
+| 7 | **Revisions** | `TZ=America/Chicago` esbuild (`--platform=node`) + `node dist-test/dom-revisions.mjs` | **PASS** (exit 0) | **89 pass, 0 fail** (`revisions: 89/89 pins pass`) |
+| 8 | **Gemini** | `TZ=America/Chicago` esbuild (`--platform=node`) + `node dist-test/dom-gemini.mjs` | **PASS** (exit 0) | **20 pass, 0 fail** (`gemini lane: 20/20 pass`) |
+
+*(Note: during verification, `TMPDIR` was set inside the workspace to avoid `/tmp` EDQUOT in `drivers-relaunch` and Chromium's 108-byte Unix socket limit; no source or test logic was altered for this.)*
+
+---
+
+## 5. Test Pins Updated and Why
+
+All test pin updates were strictly to match the owner-approved legalfix copy and behavior changes (no weakened assertions, no engine pin changes):
+
+| Test File | Pins Updated & Reason |
+| --- | --- |
+| `web/test/smoke.mjs` | Updated startup modal button assertions to single `"Understood"` button and Section A/B verbatim disclosure & Terms of Use checks (`Clock 14 — Terms of Use`, `data-terms-of-use="1"`); updated `breakHint` off-duty assertion for Fix #15 (`relieved of all duty and responsibility for the truck and load`, `a paid break can still be off duty`). |
+| `web/test/plain-rules-cases.mjs` | Changed `detention` unique-search test keyword from `'detention'` to `'layover'` because Fix #22 added `"detention"` as a non-qualifying example in Plain Rules #6 (`adverse`), making `'detention'` match both `#6` and `#20`. |
+| `web/test/dom/legal.mjs` | Updated Adverse tree path to answer the new Q3 causation question (Fix #3); updated PC headline assertion to `"Allowed under FMCSA guidance"` (Fix #2); updated Yard Move assertions for `verifyCarrierPolicy: true` / warn-tone YES / FMCSA guidance attribution (Fix #9); updated 16-Hour Q1/Q3/stacking preview assertions to 16h cap & do-not-stack copy (Fixes #1, #5); updated Safe Haven assertion to `"Division 1.1, 1.2, or 1.3 explosives"` (Fix #21). |
+| `web/test/dom/motel.mjs` | Updated Motel Big Day / short-haul break assertions for Fixes #7 and #12 (conditional short-haul break exemption citing `§395.3(a)(3)(ii)`, enforcing break when Big Day is applied, and updated `MOTEL_BIG_DAY_WARNING`). |
+| `web/test/dom/revisions.mjs` | Updated `D1`–`D2` disclosure pins to verify Section A modal (`"Before you start"`, single `"Understood"` button) and Section B Terms of Use in Settings → About (`data-terms-of-use="1"`). |
+| `web/test/dom/auditfix.mjs` | Updated first-run disclosure modal check and click selector for single `"Understood"` button and Section A copy. |
+| `web/test/dom/drivers.mjs` | Updated `DR2` and relaunch disclosure button selectors from old wording to `"Understood"` / `"Before you start"`. |
+| `web/test/dom/landscape.mjs` | Updated first-run walkthrough disclosure button selector to exact `"Understood"`. |
+| `web/test/dom/nopin.mjs` | Updated `NP1` fresh-install disclosure heading/body/button assertions (`"Before you start"`, `"It is not an ELD"`, `"Understood"`). |
+| `web/test/dom/startup.mjs` | Updated `ST2` fresh-install disclosure button selector to exact `"Understood"`. |
+| `web/test/dom/adjuststart.mjs` | Updated helper/copy expectations impacted by legalfix text updates. |
+| `web/test/dom/logedit.mjs` | Updated status-picker sub-hint / break-hint assertions for Fixes #14 and #15. |

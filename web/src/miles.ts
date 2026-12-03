@@ -43,13 +43,12 @@ import type { FullEvaluation, RulesConfig, Segment } from '../../engine/src/inde
 import {
   LIMITS,
   dayLabel,
-  evaluate,
   localToMinute,
   minutesOf,
   nextCarrierDayStart,
   restPeriods,
 } from '../../engine/src/index.ts';
-import { isValidTimeZone, zoneShort } from './store.ts';
+import { evaluateLive, isCurrentShiftShortHaulExempt, isValidTimeZone, zoneShort } from './store.ts';
 import { dayStartWord, formatDayStartHM, safeRulesConfig } from './carrierday.ts';
 import { parseIsoDay } from './recap.ts';
 
@@ -342,6 +341,7 @@ interface Day0ShiftState {
   driveRemaining: number;
   windowRemaining: number;
   breakRemaining: number;
+  breakExempt: boolean;
   workedOnInShift: number;
   day0Overhead: number;
   trailingNonDrive: number;
@@ -370,12 +370,16 @@ function inspectDay0Shift(
   const engineFresh = segs.length === 0 || lastWorkEnd === null || (ev.shift.driveUsed === 0 && ev.shift.windowUsed === 0);
   const trailingGapReset = lastSeg !== null && lastSeg.end < now && lastWorkEnd !== null && (now - lastWorkEnd) >= LIMITS.RESET;
 
+  const curShortHaulExempt = shortHaul && isCurrentShiftShortHaulExempt(ev);
+
   if (engineFresh || trailingGapReset) {
+    const freshExempt = engineFresh ? curShortHaulExempt : shortHaul;
     return {
       isFresh: true,
       driveRemaining: engineFresh ? ev.shift.driveRemaining : LIMITS.DRIVE,
       windowRemaining: engineFresh ? ev.shift.windowRemaining : LIMITS.WINDOW,
-      breakRemaining: shortHaul ? Infinity : LIMITS.BREAK_AFTER,
+      breakRemaining: engineFresh ? ev.shift.breakRemaining : (freshExempt ? Infinity : LIMITS.BREAK_AFTER),
+      breakExempt: freshExempt,
       workedOnInShift: 0,
       day0Overhead: overheadMinutes,
       trailingNonDrive: 0,
@@ -409,7 +413,8 @@ function inspectDay0Shift(
     isFresh: false,
     driveRemaining: ev.shift.driveRemaining,
     windowRemaining: ev.shift.windowRemaining,
-    breakRemaining: shortHaul ? Infinity : ev.shift.breakRemaining,
+    breakRemaining: curShortHaulExempt ? Infinity : ev.shift.breakRemaining,
+    breakExempt: curShortHaulExempt,
     workedOnInShift,
     day0Overhead,
     trailingNonDrive,
@@ -477,7 +482,8 @@ function runDayByDaySimulation(
     const shiftDriveRem = isDay0 ? day0.driveRemaining : LIMITS.DRIVE;
     const shiftWindowRem = isDay0 ? day0.windowRemaining : LIMITS.WINDOW;
     const dayOverhead = isDay0 ? day0.day0Overhead : overheadMinutes;
-    const breakRem = isDay0 ? day0.breakRemaining : (shortHaul ? Infinity : LIMITS.BREAK_AFTER);
+    const dayShortHaul = isDay0 ? day0.breakExempt : shortHaul;
+    const breakRem = isDay0 ? day0.breakRemaining : (dayShortHaul ? Infinity : LIMITS.BREAK_AFTER);
     const trailingNonDrive = isDay0 ? day0.trailingNonDrive : 0;
 
     const sliceStart = Math.max(f.start, isDay0 ? now : nextShiftEarliestStart);
@@ -489,8 +495,8 @@ function runDayByDaySimulation(
     const windowAfterOverhead = Math.max(0, shiftWindowRem - dayOverhead);
 
     // Option 1: drive without taking an extra OFF-duty break beyond charged on-duty overhead
-    const breakCoveredAtStart = shortHaul || (trailingNonDrive + dayOverhead >= LIMITS.BREAK_LEN);
-    const breakCoveredMidShift = shortHaul || (dayOverhead >= LIMITS.BREAK_LEN);
+    const breakCoveredAtStart = dayShortHaul || (trailingNonDrive + dayOverhead >= LIMITS.BREAK_LEN);
+    const breakCoveredMidShift = dayShortHaul || (dayOverhead >= LIMITS.BREAK_LEN);
     const noExtraBreakCap = breakRem === 0
       ? (breakCoveredAtStart ? Infinity : 0)
       : (breakCoveredMidShift ? Infinity : breakRem);
@@ -501,7 +507,7 @@ function runDayByDaySimulation(
 
     // Option 2: take the extra OFF-duty break minutes needed for §395.3(a)(3)(ii)
     // (consumes wall & shift-window time, 0 extra cycle cost)
-    const extraOffBreakNeeded = shortHaul
+    const extraOffBreakNeeded = dayShortHaul
       ? 0
       : (breakRem === 0
         ? Math.max(0, LIMITS.BREAK_LEN - trailingNonDrive - dayOverhead)
@@ -647,7 +653,7 @@ export function evaluateMilesLeft(input: MilesInput): MilesPlanResult {
   const cutoffMinuteOfHour = Math.max(0, Math.min(59, Math.trunc(input.cutoffMinuteOfHour)));
 
   // 1. Engine evaluation at `now` with 9 forecast carrier days (covers any 7-day pay-week cutoff)
-  const ev = evaluate(logged, { asOf: input.now, config, forecastDays: 9 });
+  const ev = evaluateLive(logged, { asOf: input.now, config, forecastDays: 9 });
   const { limit, windowDays } = ev.cycle;
   const cycleLimitHours = Math.round(limit / 60);
   const remainingNowMinutes = ev.cycle.remaining;
