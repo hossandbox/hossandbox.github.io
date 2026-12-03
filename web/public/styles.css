@@ -3779,49 +3779,7 @@ button.walkthrough-skip {
     font-size: 22px;
   }
 
-  /* ---- 4. PLAN TAB: balanced multi-column tool deck (no orphan stretch, no dead margins) ---- */
-  .page.page-plan .plan-rack {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: var(--s-10);
-  }
-  .page.page-plan .plan-rack > .plan-item {
-    min-height: 112px;
-    padding: var(--s-12);
-    gap: var(--s-8);
-  }
-  .page.page-plan .plan-rack > .plan-item:last-child:nth-child(odd) {
-    grid-column: auto;
-    min-height: 112px;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--s-8);
-    padding: var(--s-12);
-  }
-  .page.page-plan .plan-rack > .plan-item:last-child:nth-child(odd) > svg:last-child {
-    display: none;
-  }
-  .page.page-plan .plan-rack[data-plan-group="shift"] {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .page.page-plan .plan-rack[data-plan-group="load"] {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .page.page-plan .plan-rack[data-plan-group="load"] > .plan-item,
-  .page.page-plan .plan-rack[data-plan-group="shift"] > .plan-item {
-    flex-direction: row;
-    align-items: center;
-    min-height: 84px;
-  }
-  .page.page-plan .plan-rack[data-plan-group="load"] > .plan-item > svg:last-child,
-  .page.page-plan .plan-rack[data-plan-group="shift"] > .plan-item > svg:last-child {
-    display: block;
-    flex: none;
-    color: var(--ring);
-  }
-  .page.page-plan .plan-rack[data-plan-group="load"] .plan-text,
-  .page.page-plan .plan-rack[data-plan-group="shift"] .plan-text {
-    flex: 1;
-  }
+  /* ---- 4. PLAN TAB: landscape deck rules live at end of PLAN CLEAN block below ---- */
 
   /* ---- 5. MORE / SETTINGS ROOM: 2-column bento grid across full width ---- */
   .page.settings-room {
@@ -3892,19 +3850,8 @@ button.walkthrough-skip {
   }
 }
 
-/* Wide tablets / desktop landscape (>= 980px): 4-column Load rack and even roomier Log */
+/* Wide tablets / desktop landscape (>= 980px): 2-column Now */
 @media (orientation: landscape) and (min-width: 980px) {
-  .page.page-plan .plan-rack[data-plan-group="load"] {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .page.page-plan .plan-rack[data-plan-group="load"] > .plan-item {
-    flex-direction: column;
-    align-items: flex-start;
-    min-height: 118px;
-  }
-  .page.page-plan .plan-rack[data-plan-group="load"] > .plan-item > svg:last-child {
-    display: none;
-  }
   .page.page-now {
     grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
   }
@@ -3941,3 +3888,256 @@ button.walkthrough-skip {
 .plain-rule-body p { margin: 0 0 6px; line-height: 1.45; }
 /* Price build: compact trial line on the Plan hub (full card lives in Settings, and on the hub once locked). */
 .price-status-line { margin: 0 2px; line-height: 1.38; }
+
+/* ===================================================================================
+   PLAN CLEAN — Calm, driver-job grouped Plan panel.
+   One flagship hero (My Week) with the exclusive glowing bezel medallion, followed by
+   four unified instrument cards (Loads & trips, Splits & clock fixes, Cycle & recaps,
+   Rules & exceptions) with full-width one-thumb rows, unclipped plain-language
+   subtitles, inset hairline dividers, and a composed lock badge when trial ends.
+   Scoped strictly to .page-plan so Now, Log, and Recap .plan-item rows stay untouched.
+   =================================================================================== */
+.page-plan .plan-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+.page-plan .plan-head > h1.screen-title {
+  margin: 4px 2px 0;
+}
+.page-plan .price-status-line {
+  margin: 0 2px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.38;
+}
+.page-plan .price-status-line b {
+  color: var(--text);
+  font-weight: 700;
+}
+.page-plan button.plan-capstone {
+  padding: var(--s-16);
+  gap: var(--s-10);
+  border-color: color-mix(in srgb, var(--ring) 78%, var(--line));
+}
+.page-plan button.plan-capstone.tone-good { border-color: var(--good); }
+.page-plan button.plan-capstone.tone-warn { border-color: var(--warn); }
+.page-plan button.plan-capstone.tone-bad  { border-color: var(--bad); }
+.page-plan .plan-capstone-main {
+  grid-template-columns: 52px minmax(0, 1fr) 20px;
+  gap: var(--s-12);
+}
+.page-plan .plan-capstone-icon {
+  width: 52px;
+  height: 52px;
+}
+.page-plan .plan-capstone-copy {
+  min-width: 0;
+}
+.page-plan .plan-capstone-title {
+  font-size: 21px;
+  line-height: 1.15;
+  letter-spacing: -.01em;
+}
+.page-plan .plan-capstone-sub {
+  margin-top: 3px;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.page-plan .plan-capstone-main > svg:last-child {
+  color: var(--ring);
+  justify-self: end;
+}
+.page-plan button.plan-capstone[data-price-locked="1"]::after {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 3px 10px;
+  border-radius: var(--r-pill);
+  background: var(--screen);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.page-plan .plan-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-16);
+  margin-top: var(--s-4);
+}
+.page-plan .plan-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+  min-width: 0;
+}
+.page-plan .plan-section-head {
+  margin: 0 4px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.page-plan .plan-rack {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border-radius: var(--r-18);
+  background: linear-gradient(180deg, var(--surface-hi), var(--panel));
+  border: 1px solid color-mix(in srgb, var(--ring) 14%, var(--line));
+  box-shadow: inset 0 1px 0 var(--edge-hi), 0 6px 16px var(--drop);
+  overflow: hidden;
+}
+.page-plan .plan-rack > .plan-item,
+.page-plan .plan-rack > .plain-rules-entry,
+.page-plan .plan-rack > .plan-item:last-child:nth-child(odd) {
+  position: relative;
+  width: 100%;
+  min-height: 68px;
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) 18px;
+  align-items: center;
+  column-gap: var(--s-12);
+  row-gap: 0;
+  padding: var(--s-12) var(--s-14);
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  grid-column: auto;
+  flex-direction: unset;
+}
+.page-plan .plan-rack > :not(:first-child)::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 68px;
+  right: 14px;
+  height: 1px;
+  background: color-mix(in srgb, var(--line) 74%, transparent);
+  pointer-events: none;
+}
+.page-plan .plan-rack > .plan-item:active,
+.page-plan .plan-rack > .plain-rules-entry:active {
+  background: color-mix(in srgb, var(--tint-accent) 85%, transparent);
+  border-color: transparent;
+  box-shadow: none;
+  transform: none;
+}
+.page-plan .plan-rack > .plan-item:focus-visible,
+.page-plan .plan-rack > .plain-rules-entry:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: -3px;
+  border-radius: var(--r-10);
+}
+
+.page-plan .plan-rack .plan-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: var(--r-12);
+  background: var(--screen);
+  border: 1px solid color-mix(in srgb, var(--ring) 24%, var(--line));
+  color: var(--accent);
+  box-shadow: inset 0 1px 0 var(--edge-hi);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+:root[data-theme="day"] .page-plan .plan-rack .plan-icon {
+  border-color: color-mix(in srgb, var(--accent) 20%, var(--line));
+  box-shadow: none;
+}
+.page-plan .plan-rack .plan-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.page-plan .plan-rack .plan-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 16px;
+}
+.page-plan .plan-rack .plan-text b {
+  font-size: 16px;
+  line-height: 1.22;
+  font-weight: 700;
+  color: var(--text);
+}
+.page-plan .plan-rack .plan-text .small {
+  font-size: 13px;
+  line-height: 1.32;
+  color: var(--muted);
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
+}
+
+.page-plan .plan-rack > .plan-item > svg:last-child,
+.page-plan .plan-rack > .plain-rules-entry > svg:last-child,
+.page-plan .plan-rack > .plan-item:last-child:nth-child(odd) > svg:last-child {
+  display: block;
+  width: 18px;
+  height: 18px;
+  color: var(--tick);
+  justify-self: end;
+}
+.page-plan .plan-rack > .plan-item:active > svg:last-child,
+.page-plan .plan-rack > .plain-rules-entry:active > svg:last-child,
+.page-plan .plan-rack > .plan-item:focus-visible > svg:last-child,
+.page-plan .plan-rack > .plain-rules-entry:focus-visible > svg:last-child {
+  color: var(--ring);
+}
+
+.page-plan .plan-rack > .plan-item[data-price-locked="1"] > .plan-icon,
+.page-plan .plan-rack > .plan-item[data-price-locked="1"] > svg:last-child {
+  grid-row: 1 / span 2;
+}
+.page-plan .plan-rack > .plan-item[data-price-locked="1"]::after {
+  grid-column: 2 / 3;
+  grid-row: 2;
+  justify-self: start;
+  margin-top: 6px;
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  background: var(--screen);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+/* Landscape deck for Plan Clean: 2 balanced columns of grouped cards */
+@media (orientation: landscape) and (min-width: 600px) {
+  .page.page-plan .plan-groups {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s-14) var(--s-16);
+    align-items: start;
+  }
+  .page.page-plan button.plan-capstone {
+    padding: var(--s-14) var(--s-16);
+    gap: var(--s-6);
+  }
+  .page.page-plan .plan-capstone-icon {
+    width: 48px;
+    height: 48px;
+  }
+  .page.page-plan .plan-capstone-main {
+    grid-template-columns: 48px minmax(0, 1fr) 20px;
+  }
+}
+@media (orientation: landscape) and (min-width: 980px) {
+  .page.page-plan .plan-groups {
+    gap: var(--s-16) var(--s-20);
+  }
+}

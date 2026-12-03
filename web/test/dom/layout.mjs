@@ -2326,7 +2326,7 @@ for (const [LW, LH] of [[844, 390], [1024, 768]]) {
     logM.wideAttr === '1' && logM.viewBox === '0 0 760 134' && logM.width >= 600 && logM.aspect > 4.0 && logM.hours >= 12 && logPrevTitle !== logM.title0 && !logM.over,
     JSON.stringify({ logM, logPrevTitle }));
 
-  // 3) Plan tab: multi-column tool deck (3-up Right now / This week), zero overflow
+  // 3) Plan tab: multi-column landscape deck (4 driver-job cards paired 2-across), zero overflow
   await page.evaluate(() => {
     const b = [...document.querySelectorAll('nav.tabs button')].find((x) => x.textContent.includes('Plan'));
     b?.click();
@@ -2334,12 +2334,20 @@ for (const [LW, LH] of [[844, 390], [1024, 768]]) {
   await page.waitForTimeout(450);
   const planM = await page.evaluate(() => {
     const pg = document.querySelector('section.page-plan.is-active');
-    const nowRack = [...(pg?.querySelectorAll('.plan-rack[data-plan-group="now"] > .plan-item') ?? [])].map((el) => el.getBoundingClientRect());
-    const threeAcross = nowRack.length === 3 && Math.abs(nowRack[0].top - nowRack[1].top) < 8 && Math.abs(nowRack[1].top - nowRack[2].top) < 8 && nowRack[2].left > nowRack[1].right - 2;
-    return { count: nowRack.length, threeAcross, over: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+    const groups = [...(pg?.querySelectorAll('.plan-group[data-plan-section]') ?? [])].map((el) => ({
+      id: el.getAttribute('data-plan-section'),
+      r: el.getBoundingClientRect(),
+    }));
+    const row1SideBySide = groups.length === 4
+      && groups[0].id === 'loads' && groups[1].id === 'clock'
+      && Math.abs(groups[0].r.top - groups[1].r.top) < 8 && groups[1].r.left > groups[0].r.right - 2;
+    const row2SideBySide = groups.length === 4
+      && groups[2].id === 'cycle' && groups[3].id === 'rules'
+      && Math.abs(groups[2].r.top - groups[3].r.top) < 8 && groups[3].r.left > groups[2].r.right - 2;
+    return { count: groups.length, row1SideBySide, row2SideBySide, over: document.documentElement.scrollWidth > document.documentElement.clientWidth };
   });
-  ok(`${ltag} (o) Plan: multi-column landscape tool deck (3-across Right now rack), zero overflow`,
-    planM.threeAcross && !planM.over, JSON.stringify(planM));
+  ok(`${ltag} (o) Plan: multi-column landscape deck (2x2 driver-job cards), zero overflow`,
+    planM.row1SideBySide && planM.row2SideBySide && !planM.over, JSON.stringify(planM));
 
   // 4) More / Settings room: 2-column bento grid, zero overflow
   await page.evaluate(() => document.querySelector('header.top button[aria-label="Settings"]')?.click());
@@ -2477,6 +2485,78 @@ for (const [LW, LH] of [[844, 390], [1024, 768]]) {
     ok('Dial and Plain Rules: no page errors', errors.length === 0, errors.join(' | '));
   } catch (error) {
     ok('Dial and Plain Rules browser flow completes', false, String(error));
+  } finally {
+    await ctx.close();
+  }
+}
+
+/* ---------- Plan Clean browser geometry (412x915 unlocked + 360x640 locked) ---------- */
+for (const [W, H, locked] of [[412, 915, false], [360, 640, true]]) {
+  const ctx = await browser.newContext({ viewport: { width: W, height: H }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, serviceWorkers: 'block', reducedMotion: 'reduce' });
+  const seed = {
+    ...seedRecord('dial'),
+    theme: 'night',
+    firstRunSimple: false,
+    planTrial: locked
+      ? { firstRunAt: Date.now() - 31 * 86400000, runs: 10, unlocked: false }
+      : { firstRunAt: Date.now() - 3 * 86400000, runs: 2, unlocked: true },
+  };
+  await ctx.addInitScript((save) => { localStorage.setItem('hos-sandbox-v1', save); }, wrapDriverSeed(seed));
+  const page = await ctx.newPage();
+  const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
+  try {
+    await page.goto(ORIGIN + '/', { waitUntil: 'load' });
+    await page.waitForSelector('#root *');
+    await unlockSplashInBrowser(page);
+    await page.evaluate(() => document.fonts && document.fonts.ready);
+    await page.locator('nav.tabs button', { hasText: 'Plan' }).click();
+    await page.waitForTimeout(350);
+    const m = await page.evaluate(() => {
+      const pg = document.querySelector('section.page-plan.is-active');
+      const cap = pg?.querySelector('button.plan-capstone[data-myweek-entry="1"]');
+      const groups = [...(pg?.querySelectorAll('.plan-group[data-plan-section]') ?? [])];
+      const rows = [...(pg?.querySelectorAll('.plan-rack > button[data-plan-tool]') ?? [])];
+      const capR = cap?.getBoundingClientRect();
+      const firstGroupR = groups[0]?.getBoundingClientRect();
+      const rowMetrics = rows.map((b) => {
+        const r = b.getBoundingClientRect();
+        const sub = b.querySelector('.plan-text .small');
+        const subCs = sub ? getComputedStyle(sub) : null;
+        return {
+          tool: b.getAttribute('data-plan-tool'),
+          locked: b.getAttribute('data-price-locked') === '1',
+          h: Math.round(r.height),
+          w: Math.round(r.width),
+          clamped: subCs ? subCs.webkitLineClamp !== 'none' && subCs.webkitLineClamp !== '' && subCs.overflow === 'hidden' : false,
+          overRight: r.right > document.documentElement.clientWidth + 1,
+        };
+      });
+      const lockedCount = (pg?.querySelectorAll('[data-price-locked="1"]') ?? []).length;
+      return {
+        capAbove: !!capR && !!firstGroupR && capR.bottom <= firstGroupR.top + 1,
+        groupIds: groups.map((g) => g.getAttribute('data-plan-section')),
+        rowCount: rows.length,
+        minRowH: rowMetrics.length ? Math.min(...rowMetrics.map((x) => x.h)) : 0,
+        anyClamped: rowMetrics.some((x) => x.clamped),
+        anyOverRight: rowMetrics.some((x) => x.overRight),
+        lockedCount,
+        freeUnlocked: ['split', 'legal', 'plainrules'].every((id) => !rowMetrics.find((x) => x.tool === id)?.locked),
+        over: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      };
+    });
+    const modeTag = locked ? `${W}x${H}/locked` : `${W}x${H}/unlocked`;
+    const lockOk = locked ? (m.lockedCount === 11 && m.freeUnlocked) : m.lockedCount === 0;
+    ok(`Plan Clean (${modeTag}): flagship My Week above 4 groups, 13 rows >=64px unclipped, gating & zero overflow`,
+      m.capAbove
+      && JSON.stringify(m.groupIds) === '["loads","clock","cycle","rules"]'
+      && m.rowCount === 13
+      && m.minRowH >= 64
+      && !m.anyClamped
+      && !m.anyOverRight
+      && lockOk
+      && !m.over
+      && errors.length === 0,
+      JSON.stringify({ m, errors }));
   } finally {
     await ctx.close();
   }

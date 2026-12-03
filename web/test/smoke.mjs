@@ -7422,4 +7422,45 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
     console.log(`plain rules (${id}): OK`);
   }
 }
+// Plan Clean SSR structure pin: flagship My Week above 4 driver-job groups, all 14 entries unique, locked vs free parity.
+{
+  const S = await import('../src/store.ts');
+  const nowT = Math.floor(Date.UTC(2026, 10, 20, 18, 0) / 60000);
+  const baseSeed = {
+    ...S.INITIAL_STATE, tab: 'plan', nowOverride: nowT, drivingView: false,
+    historyAcknowledged: true, disclaimerAcked: true, tzChosen: true, firstRunSimple: false,
+    segments: [{ status: 'OFF', start: nowT - 700, end: nowT - 60 }],
+    current: { status: 'ON', since: nowT - 60 },
+  };
+  S.setState({ ...baseSeed, planTrial: { firstRunAt: Date.UTC(2026, 9, 1), runs: 10, unlocked: false } });
+  const lockedHtml = pageOut(render(h(App, {})), 'page-plan');
+  const groupIds = [...lockedHtml.matchAll(/data-plan-group="([^"]+)"/g)].map((m) => m[1]);
+  const wantGroups = ['loads', 'clock', 'cycle', 'rules'];
+  if (JSON.stringify(groupIds) !== JSON.stringify(wantGroups)) {
+    throw new Error(`planclean SSR groups mismatch: ${JSON.stringify(groupIds)}`);
+  }
+  const capstonePos = lockedHtml.indexOf('data-myweek-entry="1"');
+  const groupsPos = lockedHtml.indexOf('class="plan-groups"');
+  if (!(capstonePos > 0 && groupsPos > capstonePos)) {
+    throw new Error(`planclean SSR flagship My Week must precede .plan-groups (${capstonePos} vs ${groupsPos})`);
+  }
+  const toolIds = [...lockedHtml.matchAll(/data-plan-tool="([^"]+)"/g)].map((m) => m[1]);
+  const wantTools13 = ['load', 'rollout', 'trip', 'stack', 'split', 'rescue', 'motel', 'flip', 'recap', 'week', 'miles', 'legal', 'plainrules'];
+  if (JSON.stringify(toolIds) !== JSON.stringify(wantTools13) || new Set(toolIds).size !== 13) {
+    throw new Error(`planclean SSR tool ids mismatch: ${JSON.stringify(toolIds)}`);
+  }
+  const lockedMatches = [...lockedHtml.matchAll(/data-price-locked="1"/g)];
+  if (lockedMatches.length !== 11) {
+    throw new Error(`planclean SSR locked count expected 11, got ${lockedMatches.length}`);
+  }
+  for (const freeId of ['split', 'legal', 'plainrules']) {
+    const tagRe = new RegExp(`<button[^>]*data-plan-tool="${freeId}"[^>]*>`);
+    const tag = lockedHtml.match(tagRe)?.[0] ?? '';
+    if (!tag || tag.includes('data-price-locked')) {
+      throw new Error(`planclean SSR free tool ${freeId} must not carry data-price-locked: ${tag}`);
+    }
+  }
+  S.setState({ tab: 'now', planReturn: 'plan', nowOverride: null, segments: [], tentative: [], current: null, nowCard: 'dial', nowCardAsked: false, drivingView: true, planTrial: { ...S.INITIAL_STATE.planTrial } });
+  console.log('planclean (4 driver-job groups, 14 unique entries, flagship order, 11 gated / 3 free SSR parity): OK');
+}
 console.log('OK');

@@ -6162,7 +6162,7 @@ function PlanTab({ s, now, ev, isActive = true }: { s: State; now: number; ev: F
         staleLoadCount: 0,
         verdictStatus: 'all_clear',
         verdictTone: 'good',
-        hubSummary: 'Stack 1–5 upcoming loads + home time — one chained verdict, priced conflicts, and Recaps vs. 34.',
+        hubSummary: 'Chain 1–5 loads and home time into one week plan.',
         recommendedStrategy: 'recaps',
       };
     }
@@ -6209,41 +6209,45 @@ function PlanTab({ s, now, ev, isActive = true }: { s: State; now: number; ev: F
 
   const item = (tab: State['tab'], icon: string, title: string, sub: string) => (
     <button class="plan-item" data-plan-tool={tab} data-price-locked={tab !== 'split' && planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => setState({ tab, planReturn: 'plan' })}>
-      <span class="plan-icon"><Icon d={icon} size={26} /></span>
+      <span class="plan-icon"><Icon d={icon} size={20} /></span>
       <span class="plan-text"><b>{title}</b><span class="muted small">{sub}</span></span>
-      <Icon d={I.next} />
+      <Icon d={I.next} size={18} />
     </button>
   );
   const plainRulesItem = (
     <button type="button" class="rowbtn plain-rules-entry" data-plan-tool="plainrules" onClick={() => setState({ tab: 'plainrules', planReturn: 'plan' })}>
-      <Icon d={I.book} />
-      <span class="plan-text"><b>Plain Rules</b><span class="muted small">Look up hours-of-service rules by situation.</span></span>
-      <Icon d={I.next} />
+      <span class="plan-icon"><Icon d={I.book} size={20} /></span>
+      <span class="plan-text"><b>Plain Rules</b><span class="muted small">Look up HOS rules by situation.</span></span>
+      <Icon d={I.next} size={18} />
     </button>
   );
   const simplePlan = !!(s.firstRunSimple && historyBasis(s, now) === 'fresh');
   if (simplePlan && !planTrialStatus(s.planTrial).locked) {
     return (
       <>
-        <h1 class="screen-title">Plan</h1>
-        <PlanPriceStatus s={s} compact />
+        <div class="plan-head">
+          <h1 class="screen-title">Plan</h1>
+          <PlanPriceStatus s={s} compact />
+        </div>
         <p class="muted small tool-sub">Start with the three everyday questions — extra tools are one tap away.</p>
         <div class="plan-rack plan-simple-rack" data-plan-simple="1">
           {item('load', I.truck, 'Can I take this load?', 'Four quick questions, get a yes or no.')}
-          {item('split', I.bunk, 'Plan a sleeper split', 'Try the two breaks before you take them.')}
+          {item('split', I.bunk, 'Plan a sleeper split', 'Test a 7/3 or 8/2 split before you take it.')}
           {item('recap', I.recap, 'Hours coming back', `When your ${ev.cycle.limit / 60}-hour hours return, day by day.`)}
         </div>
         <button type="button" class="wide first-run-more-btn" data-plan-show-all="1" onClick={() => setState({ firstRunSimple: false })}>
           Show all planning tools
         </button>
-        {plainRulesItem}
+        <div class="plan-rack">{plainRulesItem}</div>
       </>
     );
   }
   return (
     <>
-      <h1 class="screen-title">Plan</h1>
-      <PlanPriceStatus s={s} compact />
+      <div class="plan-head">
+        <h1 class="screen-title">Plan</h1>
+        <PlanPriceStatus s={s} compact />
+      </div>
       <button
         type="button"
         class={`plan-capstone${capstoneTone}`}
@@ -6256,79 +6260,88 @@ function PlanTab({ s, now, ev, isActive = true }: { s: State; now: number; ev: F
           <span class={`plan-capstone-pill${capstoneTone}`} hidden={!s.planTrial?.unlocked}>{capstonePill}</span>
         </span>
         <span class="plan-capstone-main">
-          <span class="plan-capstone-icon"><Icon d={I.myweek} size={26} /></span>
-          <span>
+          <span class="plan-capstone-icon"><Icon d={I.myweek} size={24} /></span>
+          <span class="plan-capstone-copy">
             <b class="plan-capstone-title">My Week</b>
             <span class="plan-capstone-sub" hidden={!s.planTrial?.unlocked}>{weekSnap.hubSummary}</span>
             {!s.planTrial?.unlocked && <span class="plan-capstone-sub">Set up your loads and home time, then run your week plan.</span>}
           </span>
-          <Icon d={I.next} />
+          <Icon d={I.next} size={20} />
         </span>
       </button>
-      {/* Navy1 UI overhaul (B1): group the 12 planning tools by driver time-horizon so a tired
-          driver at 3 AM finds the right answer by question, not by scanning a 12-item flat dump. */}
-      <h2 class="plan-section-head">Right now</h2>
-      <div class="plan-rack" data-plan-group="now">
-        <button class="plan-item" data-plan-tool="legal" onClick={() => openLegalPlanner(true)}>
-          <span class="plan-icon"><Icon d={I.legal} size={26} /></span>
-          <span class="plan-text"><b>Can I Legally Use It?</b><span class="muted small">3 AM HOS exception check — Adverse, PC, Yard Move, 16-hr Big Day, Safe Haven.</span></span>
-          <Icon d={I.next} />
-        </button>
-        <button class="plan-item" data-plan-tool="rescue" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openRescuePlanner(true)}>
-          <span class="plan-icon"><Icon d={I.rescue} size={26} /></span>
-          <span class="plan-text"><b>Split-sleeper rescue</b><span class="muted small">Stuck at the dock? Compare a straight 10 against 7/3 and 8/2 splits before you commit.</span></span>
-          <Icon d={I.next} />
-        </button>
-        <button class="plan-item" data-plan-tool="motel" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openMotelPlanner(true)}>
-          <span class="plan-icon"><Icon d={I.motel} size={26} /></span>
-          <span class="plan-text"><b>Do I Make It Back or Motel?</b><span class="muted small">Meet-and-turn or relay wait? Exact walk-away minute to make home terminal legal.</span></span>
-          <Icon d={I.next} />
-        </button>
-      </div>
+      {/* Plan Clean: group tools into 4 driver-job cards (Loads & trips, Splits & clock fixes,
+          Cycle & recaps, Rules & exceptions) with full-width one-thumb rows and plain subtitles. */}
+      <div class="plan-groups">
+        <div class="plan-group" data-plan-section="loads">
+          <h2 class="plan-section-head">Loads &amp; trips</h2>
+          <div class="plan-rack" data-plan-group="loads">
+            {item('load', I.truck, 'Can I take this load?', 'Four quick questions, get a yes or no.')}
+            <button class="plan-item" data-plan-tool="rollout" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openRolloutPlanner(true)}>
+              <span class="plan-icon"><Icon d={I.rollout} size={20} /></span>
+              <span class="plan-text"><b>When to roll &amp; PTA</b><span class="muted small">Work back from an appointment to PTA.</span></span>
+              <Icon d={I.next} size={18} />
+            </button>
+            {item('trip', I.route, 'Plan a run', 'See where to rest and park along your route.')}
+            <button class="plan-item" data-plan-tool="stack" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openStackPlanner(true)}>
+              <span class="plan-icon"><Icon d={I.stack} size={20} /></span>
+              <span class="plan-text"><b>Stack my stops &amp; loads</b><span class="muted small">Chain 2–5 stops or pre-plans before rolling.</span></span>
+              <Icon d={I.next} size={18} />
+            </button>
+          </div>
+        </div>
 
-      <h2 class="plan-section-head">This load</h2>
-      <div class="plan-rack" data-plan-group="load">
-        {item('load', I.truck, 'Can I take this load?', 'Four quick questions, get a yes or no.')}
-        <button class="plan-item" data-plan-tool="rollout" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openRolloutPlanner(true)}>
-          <span class="plan-icon"><Icon d={I.rollout} size={26} /></span>
-          <span class="plan-text"><b>When to roll &amp; PTA</b><span class="muted small">Work backwards from a hard appointment for shutdown, roll-out, break, and dispatch PTA.</span></span>
-          <Icon d={I.next} />
-        </button>
-        {item('trip', I.route, 'Plan a run', 'Where you will need to rest, three ways, and where to park now.')}
-        <button class="plan-item" data-plan-tool="stack" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openStackPlanner(true)}>
-          <span class="plan-icon"><Icon d={I.stack} size={26} /></span>
-          <span class="plan-text"><b>Stack my stops &amp; loads</b><span class="muted small">Chain 2–5 stops or back-to-back pre-plans — see where clocks break and how to rescue.</span></span>
-          <Icon d={I.next} />
-        </button>
-      </div>
+        <div class="plan-group" data-plan-section="clock">
+          <h2 class="plan-section-head">Splits &amp; clock fixes</h2>
+          <div class="plan-rack" data-plan-group="clock">
+            {item('split', I.bunk, 'Plan a sleeper split', 'Test a 7/3 or 8/2 split before you take it.')}
+            <button class="plan-item" data-plan-tool="rescue" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openRescuePlanner(true)}>
+              <span class="plan-icon"><Icon d={I.rescue} size={20} /></span>
+              <span class="plan-text"><b>Split-sleeper rescue</b><span class="muted small">Stuck at a dock? Straight 10 vs. 7/3 or 8/2.</span></span>
+              <Icon d={I.next} size={18} />
+            </button>
+            <button class="plan-item" data-plan-tool="motel" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openMotelPlanner(true)}>
+              <span class="plan-icon"><Icon d={I.motel} size={20} /></span>
+              <span class="plan-text"><b>Do I Make It Back or Motel?</b><span class="muted small">Find your cutoff minute to make home legal.</span></span>
+              <Icon d={I.next} size={18} />
+            </button>
+            <button class="plan-item" data-plan-tool="flip" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openFlipPlanner(true)}>
+              <span class="plan-icon"><Icon d={I.flip} size={20} /></span>
+              <span class="plan-text"><b>Flip My Clock</b><span class="muted small">Move your start window with a legal bridge.</span></span>
+              <Icon d={I.next} size={18} />
+            </button>
+          </div>
+        </div>
 
-      <h2 class="plan-section-head">This shift</h2>
-      <div class="plan-rack" data-plan-group="shift">
-        {item('split', I.bunk, 'Plan a sleeper split', 'Try the two breaks before you take them.')}
-        <button class="plan-item" data-plan-tool="flip" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openFlipPlanner(true)}>
-          <span class="plan-icon"><Icon d={I.flip} size={26} /></span>
-          <span class="plan-text"><b>Flip My Clock</b><span class="muted small">Shift your roll-out onto a 21:00, 00:01, 03:00, or custom start window — compare legal bridges.</span></span>
-          <Icon d={I.next} />
-        </button>
-      </div>
+        <div class="plan-group" data-plan-section="cycle">
+          <h2 class="plan-section-head">Cycle &amp; recaps</h2>
+          <div class="plan-rack" data-plan-group="cycle">
+            {/* Capstone C3 (D10-A): one of the two founding workflows leaves the settings drawer. */}
+            {item('recap', I.recap, 'Hours coming back', `When your ${ev.cycle.limit / 60}-hour hours return, day by day.`)}
+            <button class="plan-item" data-plan-tool="week" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openWeekPlanner(true)}>
+              <span class="plan-icon"><Icon d={I.week} size={20} /></span>
+              <span class="plan-text"><b>Weekly recap vs. 34</b><span class="muted small">Compare rolling recaps against a 34h reset.</span></span>
+              <Icon d={I.next} size={18} />
+            </button>
+            <button class="plan-item" data-plan-tool="miles" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openMilesPlanner(true)}>
+              <span class="plan-icon"><Icon d={I.miles} size={20} /></span>
+              <span class="plan-text"><b>Miles Left in My 70</b><span class="muted small">Max legal miles left before pay-week cutoff.</span></span>
+              <Icon d={I.next} size={18} />
+            </button>
+          </div>
+        </div>
 
-      <h2 class="plan-section-head">This week</h2>
-      <div class="plan-rack" data-plan-group="week">
-        {/* Capstone C3 (D10-A): one of the two founding workflows leaves the settings drawer. */}
-        {item('recap', I.recap, 'Hours coming back', `When your ${ev.cycle.limit / 60}-hour hours return, day by day.`)}
-        <button class="plan-item" data-plan-tool="week" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openWeekPlanner(true)}>
-          <span class="plan-icon"><Icon d={I.week} size={26} /></span>
-          <span class="plan-text"><b>Weekly recap vs. 34</b><span class="muted small">Compare recaps against a 34-hour reset and plan home time.</span></span>
-          <Icon d={I.next} />
-        </button>
-        <button class="plan-item" data-plan-tool="miles" data-price-locked={planTrialStatus(s.planTrial).locked ? '1' : undefined} onClick={() => openMilesPlanner(true)}>
-          <span class="plan-icon"><Icon d={I.miles} size={26} /></span>
-          <span class="plan-text"><b>Miles Left in My 70</b><span class="muted small">Convert remaining cycle + recaps through pay-week cutoff into max legal miles.</span></span>
-          <Icon d={I.next} />
-        </button>
+        <div class="plan-group" data-plan-section="rules">
+          <h2 class="plan-section-head">Rules &amp; exceptions</h2>
+          <div class="plan-rack" data-plan-group="rules">
+            <button class="plan-item" data-plan-tool="legal" onClick={() => openLegalPlanner(true)}>
+              <span class="plan-icon"><Icon d={I.legal} size={20} /></span>
+              <span class="plan-text"><b>Can I Legally Use It?</b><span class="muted small">Adverse, PC, Yard Move, 16-hr, Safe Haven.</span></span>
+              <Icon d={I.next} size={18} />
+            </button>
+            {plainRulesItem}
+          </div>
+        </div>
       </div>
-      <h2 class="plan-section-head">Reference</h2>
-      {plainRulesItem}
     </>
   );
 }
