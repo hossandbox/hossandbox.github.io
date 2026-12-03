@@ -261,9 +261,9 @@ await section(async () => {
   ok('D6 trip departure: the same picker clock, no keypad, no "Exact time"', tr && tr.picker && !tr.keypadBox && !tr.tapToType && !tr.exactTime, tr);
   ok('D7 trip departure: "Another day" in the app\'s words', tr && /^[A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2}$/.test(tr.day || ''), tr);
   await closeSheet(p);
-  // P4: the trip planner names the tab by its name
+  // P4 (re-aimed by CARBONFIX BUG-14): More became Settings; trip planner names Settings, never More
   const trip = await pageText(p);
-  ok('P4 trip planner: "under More", never "in Settings"', /under More/.test(trip) && !/in Settings/.test(trip), trip.match(/[^.]*speed[^.]*\./i)?.[0]);
+  ok('P4 trip planner: "under Settings", never "under More"', /under Settings/.test(trip) && !/under More/.test(trip), trip.match(/[^.]*speed[^.]*\./i)?.[0]);
   ok('D6/D7/P4 no page errors', p.errors.length === 0, p.errors.join(' | '));
   await p.ctx.close();
 });

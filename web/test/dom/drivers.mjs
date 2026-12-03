@@ -639,7 +639,7 @@ await pin('DR14. receptionfix Scopes 3 & 4: worksheet PDF rename/header/filename
   const href = emailBtn?.attributes?.href ?? '';
   const emailOk = !!emailBtn
     && emailBtn.textContent.trim() === 'Email a bug report'
-    && href.startsWith('mailto:lorico.estrellado@gmail.com?')
+    && href.startsWith('mailto:clock14appsupport@gmail.com?')
     && href.includes('subject=Clock%2014%20bug%20report')
     && decodeURIComponent(href).includes('Build:')
     && decodeURIComponent(href).includes('Theme:')
@@ -1087,7 +1087,7 @@ await pin('DR19. eldpatch Item 3: bug report mailto carries exact allowlisted di
   fire(emailBtn, 'click');
   await sleep(20);
   const hrefSmall = emailBtn.href || emailBtn.attributes?.href || '';
-  if (!hrefSmall.startsWith('mailto:lorico.estrellado@gmail.com?')) return `bad mailto prefix: ${hrefSmall}`;
+  if (!hrefSmall.startsWith('mailto:clock14appsupport@gmail.com?')) return `bad mailto prefix: ${hrefSmall}`;
   if (hrefSmall.length > A.BUG_REPORT_MAILTO_MAX) return `small log mailto unexpectedly exceeded ${A.BUG_REPORT_MAILTO_MAX}: len=${hrefSmall.length}`;
   const decodedSmall = decodeURIComponent(hrefSmall);
   for (const req of ['Build:', 'Date:', 'Screen: settings', 'Theme:', 'Platform:', 'Clocks:', 'State: ']) {

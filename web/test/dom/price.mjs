@@ -381,6 +381,34 @@ await pin('P19. Reading and searching Plain Rules leaves a fresh Plan trial unst
  assert.equal(status().runs,0);
  assert.equal(status().firstRunAt,null);
 });
+await pin('P20. BUG-08: leaving and reopening an unchanged plan keeps runs=1 and result visible across all 11 gated tools',async()=>{
+ for(const tool of ['trip','recap','rollout','rescue','stack','motel','flip','miles','myweek','week','load']){
+  await seed(undefined,{nowOverride:null});
+  await open(tool);
+  if(tool==='load'){ for(let i=0;i<4;i++) await nextLoadQuestion(); }
+  else await run();
+  assert.equal(status().runs,1,`${tool}: first run charges 1`);
+  assert.ok(visibleResult(),`${tool}: result visible after first run`);
+  await openHub(); S.setState({tab:'now'}); await sleep();
+  await open(tool);
+  assert.ok(visibleResult(),`${tool}: unchanged reopen keeps result visible`);
+  if(tool!=='load') assert.ok(disabled(attr('data-price-run','1',room())[0]),`${tool}: Run button stays disabled on unchanged reopen`);
+  assert.equal(status().runs,1,`${tool}: unchanged reopen does not re-charge`);
+ }
+});
+await pin('P21. BUG-10: run #10 after day 30 shows exactly one Back button and keeps the locked upsell below the admitted result',async()=>{
+ await seed(trial(9,31),{nowOverride:null});
+ await open('rescue');
+ await run();
+ assert.equal(status().runs,10);
+ assert.equal(status().locked,true);
+ assert.ok(visibleResult(),'admitted result #10 stays visible');
+ const rm = room();
+ const btns = all(n=>n.localName==='button',rm).filter(n=>!isHidden(n));
+ const backish = btns.filter(n=>/back/i.test((n.attributes?.class??'')+' '+(n.attributes?.['aria-label']??'')+' '+n.textContent));
+ assert.equal(backish.length,1,`expected exactly 1 Back button after run #10, got ${backish.map(n=>n.textContent.trim()).join('; ')}`);
+ assert.equal(backish[0].textContent.trim(),'Plan');
+});
 render(null,root);
 for(const [status,name,detail] of results)console.log(`${status} ${name}${detail?'\n  '+detail:''}`);
 const passed=results.filter(r=>r[0]==='PASS').length;console.log(`\n${passed}/${results.length} price pins passed.`);process.exit(passed===results.length?0:1);

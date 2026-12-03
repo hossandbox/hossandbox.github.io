@@ -78,7 +78,7 @@ const remount = async () => {
   await sleep(15);
 };
 
-const EXPECTED_ENGINE_HASH = '0949296e6d02b6ce368e33e02e194426ef2b10c58fc4afc7c191f0fc6797208d';
+const EXPECTED_ENGINE_HASH = 'f30817428ba143aa188af081a52de7dce55f61d1e104c4d6ef378411e146163b';
 const ALLOWED_KEYS = new Set(['hos-sandbox-v1', 'hos-sandbox-v1-backup', 'hos-sandbox-v1-sim', 'hos-sandbox-undo-v1']);
 
 function computeEngineAggregateSha256() {

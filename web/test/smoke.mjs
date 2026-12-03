@@ -5530,13 +5530,13 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
   if (mf16.background_color !== '#06112e' || mf16.theme_color !== '#06112e') throw new Error('patch 16: the manifest must splash dark, never light');
   const boot16 = html16.match(/<script>([\s\S]*?)<\/script>/)?.[1];
   if (!boot16) throw new Error('patch 16: index.html must carry the inline boot script');
-  const runBoot16 = (save, prefersDark) => {
+  const runBoot16 = (save, prefersDark, reducedMotion = true) => {
     const attrs = { theme: 'day', meta: '#06112e' };
     const doc = {
       documentElement: { setAttribute: (k, v) => { if (k === 'data-theme') attrs.theme = v; }, removeAttribute: (k) => { if (k === 'data-theme') attrs.theme = null; } },
       querySelector: (sel) => (sel === 'meta[name="theme-color"]' ? { setAttribute: (k, v) => { if (k === 'content') attrs.meta = v; } } : null),
     };
-    const win = { matchMedia: () => ({ matches: prefersDark }) };
+    const win = { matchMedia: (q) => ({ matches: String(q).includes('reduced-motion') ? reducedMotion : prefersDark }) };
     const ls = { getItem: (k) => (k === 'hos-sandbox-v1' ? save : null) };
     new Function('window', 'document', 'localStorage', boot16)(win, doc, ls);
     return attrs;
@@ -5550,8 +5550,11 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
     [saveUnchosen16, true, null, '#06112e'], [saveUnchosen16, false, 'day', '#e4e9ee'],
     [null, true, null, '#06112e'], ['{corrupt', false, 'day', '#e4e9ee'],
   ]) {
-    const got = runBoot16(save, dark);
-    if (got.theme !== theme || got.meta !== meta) throw new Error(`patch 16: boot script case save=${String(save).slice(0, 24)} phoneDark=${dark} gave theme=${got.theme} meta=${got.meta}, expected theme=${theme} meta=${meta}`);
+    const gotReduced = runBoot16(save, dark, true);
+    if (gotReduced.theme !== theme || gotReduced.meta !== meta) throw new Error(`patch 16 (reduced-motion): boot script case save=${String(save).slice(0, 24)} phoneDark=${dark} gave theme=${gotReduced.theme} meta=${gotReduced.meta}, expected theme=${theme} meta=${meta}`);
+    // BUG-14: when the navy launch intro plays (reducedMotion=false), pre-paint keeps theme-color #06112e while still setting data-theme.
+    const gotIntro = runBoot16(save, dark, false);
+    if (gotIntro.theme !== theme || gotIntro.meta !== '#06112e') throw new Error(`BUG-14 (intro chrome): boot script case save=${String(save).slice(0, 24)} phoneDark=${dark} gave theme=${gotIntro.theme} meta=${gotIntro.meta}, expected theme=${theme} meta=#06112e`);
   }
 
   // Opus verify-16: the boot script against the app's OWN launch path (loadSaved → screenTheme at
@@ -7602,5 +7605,154 @@ for (const tab of ['log', 'split', 'recap', 'trip', 'settings']) {
 
   S.setState({ tab: 'now', planReturn: 'plan', nowOverride: null, segments: [], tentative: [], current: null, nowCard: 'dial', nowCardAsked: false, drivingView: true, config: { ...S.INITIAL_STATE.config } });
   console.log('legalfix2 (F-07 live-shift break enforcement B/C/D + multi-day + Now/Timeline/WhySheet/Legal/Dispatch/Miles/Rollout): OK');
+}
+// CARBONFIX regression pins: BUG-01, BUG-02, BUG-04, BUG-05, BUG-06, BUG-07a, BUG-09
+{
+  const S = await import('../src/store.ts');
+  const A = await import('../src/app.tsx');
+  const E = await import('../../engine/src/index.ts');
+  const M = await import('../src/miles.ts');
+  const R = await import('../src/rescue.ts');
+  const ST = await import('../src/stack.ts');
+  const MT = await import('../src/motel.ts');
+  const RC = await import('../src/recap.ts');
+
+  // BUG-01: short-haul driver released on time (16:00) and OFF at 20:01 (shift+841m) -> 0 violations
+  {
+    const T0 = Math.floor(Date.UTC(2026, 10, 30, 12, 0) / 60000); // 06:00 CST
+    const cfg = { ...E.DEFAULT_CONFIG, shortHaul: true };
+    const asOf2001 = T0 + 841;
+    const segs = [
+      { status: 'OFF', start: T0 - 720, end: T0 },
+      { status: 'ON', start: T0, end: T0 + 30 },
+      { status: 'D', start: T0 + 30, end: T0 + 570 },
+      { status: 'ON', start: T0 + 570, end: T0 + 600 },
+      { status: 'OFF', start: T0 + 600, end: asOf2001 },
+    ];
+    const ev = S.evaluateLive(segs, { asOf: asOf2001, config: cfg });
+    if (S.isCurrentShiftExtendedPast14(ev) || ev.violations.length !== 0) {
+      throw new Error(`CARBONFIX BUG-01 failed at 20:01: ext14=${S.isCurrentShiftExtendedPast14(ev)} viols=${JSON.stringify(ev.violations)}`);
+    }
+  }
+
+  // BUG-02: Big Day + 8h straight -> every planner surface enforces BREAK_30
+  {
+    const T0 = Math.floor(Date.UTC(2026, 10, 30, 12, 0) / 60000);
+    const now2 = T0 + 480;
+    const segs = [
+      { status: 'OFF', start: T0 - 720, end: T0, createdAt: 1 },
+      { status: 'D', start: T0, end: now2, createdAt: 2 },
+    ];
+    const cfg = { ...E.DEFAULT_CONFIG, shortHaul: true, sixteenHourShifts: [T0] };
+    const pCfg = S.plannerConfig(segs, now2, cfg);
+    if (pCfg.shortHaul !== false) throw new Error('CARBONFIX BUG-02: plannerConfig must disable shortHaul on Big Day shift');
+    const both = E.planTripAll(segs, { departure: now2, distanceMiles: 110, mph: 55, config: pCfg });
+    for (const k of ['reset10', 'split', 'restart34']) {
+      const sim = both[k].steps.map((x) => ({ ...x.segment, tentative: true }));
+      const chk = S.evaluateLive([...segs, ...sim], { asOf: Math.max(...sim.map((x) => x.end)), config: cfg });
+      if (chk.violations.some((v) => v.kind === 'BREAK_30')) {
+        throw new Error(`CARBONFIX BUG-02: planTripAll.${k} allowed BREAK_30 violation`);
+      }
+    }
+    const rescue = R.simulateRescue({ segments: segs, now: now2, config: cfg, dockWaitMinutes: 0, distanceMode: 'hours', miles: 0, mph: 55, driveMinutesDirect: 120, deadlineMinute: now2 + 130 });
+    const rollNow = rescue.strategies.find((x) => x.id === 'roll_now');
+    if (!rollNow || rollNow.finishAt !== now2 + 150 || rollNow.makesIt !== false) {
+      throw new Error(`CARBONFIX BUG-02: rescue.roll_now must include 30m break (+150m, makesIt=false), got ${JSON.stringify(rollNow && { finish: rollNow.finishAt - now2, makesIt: rollNow.makesIt })}`);
+    }
+    const stack = ST.evaluateStackChain({
+      segments: segs, now: now2, config: cfg,
+      stops: [
+        { id: 's1', label: 'Stop 1', miles: 110, mph: 55, dwellMinutes: 30, dwellStatus: 'ON', apptMinute: null, apptTimeZone: 'America/Chicago' },
+        { id: 's2', label: 'Stop 2', miles: 55, mph: 55, dwellMinutes: 30, dwellStatus: 'ON', apptMinute: null, apptTimeZone: 'America/Chicago' },
+      ],
+    });
+    const stEnd = Math.max(...stack.displayChain.simSegments.map((x) => x.end));
+    const stChk = S.evaluateLive([...segs, ...stack.displayChain.simSegments.map((x) => ({ ...x, tentative: true }))], { asOf: stEnd, config: cfg });
+    if (stChk.violations.some((v) => v.kind === 'BREAK_30')) {
+      throw new Error('CARBONFIX BUG-02: stack chain allowed BREAK_30 violation');
+    }
+    const motel = MT.evaluateMotel({ segments: segs, now: now2, config: cfg, distanceMode: 'miles', miles: 110, mph: 55, driveMinutesDirect: 120, hookMinutes: 0, bigDay: false });
+    if (motel.shortHaulExempt !== false || motel.enRouteBreakIfRollNowMinutes !== 30) {
+      throw new Error(`CARBONFIX BUG-02: motel must enforce BREAK_30 on active Big Day, got exempt=${motel.shortHaulExempt} enRoute=${motel.enRouteBreakIfRollNowMinutes}`);
+    }
+  }
+
+  // BUG-04: overnight miles Thu 19:00 -> Fri 08:00 gives ~605 mi (not 248) and NaN cutoff does not throw
+  {
+    const chi = (y, mo, d, h, mi = 0) => Math.floor(Date.UTC(y, mo - 1, d, h + 6, mi) / 60000);
+    const now4 = chi(2026, 12, 3, 19);
+    const cfg = { ...E.DEFAULT_CONFIG, timeZone: 'America/Chicago' };
+    const segs = [{ status: 'OFF', start: now4 - 2 * 1440, end: now4, createdAt: 1 }];
+    const r = M.evaluateMilesLeft({ segments: segs, now: now4, config: cfg, milesAlreadyRun: 0, goalMiles: 3000, mph: 55, overheadMinutes: 30, cutoffDow: 5, cutoffHour: 8, cutoffMinuteOfHour: 0 });
+    if (r.maxLegalMiles !== 605) {
+      throw new Error(`CARBONFIX BUG-04a: expected 605 mi for Thu 19:00 -> Fri 08:00, got ${r.maxLegalMiles}`);
+    }
+    for (const [dow, hr, mn] of [[NaN, 8, 0], [5, NaN, 0], [5, 8, NaN], [Infinity, 8, 0]]) {
+      const c = M.resolveCutoffMinute(now4, dow, hr, mn, 'America/Chicago');
+      const m = M.evaluateMilesLeft({ segments: segs, now: now4, config: cfg, milesAlreadyRun: 0, goalMiles: 3000, mph: 55, overheadMinutes: 30, cutoffDow: dow, cutoffHour: hr, cutoffMinuteOfHour: mn });
+      if (!Number.isFinite(c) || !Number.isFinite(m.maxLegalMiles)) {
+        throw new Error(`CARBONFIX BUG-04c: non-finite cutoff (${dow},${hr},${mn}) produced non-finite result`);
+      }
+    }
+  }
+
+  // BUG-05 + BUG-06 + BUG-07a quick sanity pins
+  {
+    const T0 = Math.floor(Date.UTC(2026, 10, 30, 12, 0) / 60000);
+    const n5 = T0 + 855;
+    const segs5 = [
+      { status: 'OFF', start: T0 - 720, end: T0, createdAt: 1 },
+      { status: 'ON', start: T0, end: T0 + 60, createdAt: 2 },
+      { status: 'D', start: T0 + 60, end: T0 + 360, createdAt: 3 },
+      { status: 'OFF', start: T0 + 360, end: T0 + 420, createdAt: 4 },
+      { status: 'D', start: T0 + 420, end: T0 + 600, createdAt: 5 },
+      { status: 'ON', start: T0 + 600, end: n5, createdAt: 6 },
+    ];
+    const m5 = MT.evaluateMotel({ segments: segs5, now: n5, config: { ...E.DEFAULT_CONFIG, sixteenHourShifts: [T0] }, distanceMode: 'miles', miles: 55, mph: 55, driveMinutesDirect: 60, hookMinutes: 0, bigDay: false });
+    if (m5.status !== 'ready' || m5.windowLimitMinutes !== 960) {
+      throw new Error(`CARBONFIX BUG-05: Motel dropped active 16h Big Day (status=${m5.status}, window=${m5.windowLimitMinutes})`);
+    }
+    const dstNow = Math.floor(Date.UTC(2027, 2, 12, 18, 0) / 60000);
+    const dstCfg = { ...E.DEFAULT_CONFIG, timeZone: 'America/Chicago', cycle: '70/8' };
+    const rec = RC.projectRecapVs34({ segments: [{ status: 'OFF', start: dstNow - 3 * 1440, end: dstNow }], now: dstNow, config: dstCfg, defaultShiftMinutes: 840, shiftStartMinutes: 360, resetStart: RC.defaultResetStart(dstNow, dstCfg, 5), homeTargetShifts: null });
+    for (let i = 0; i + 1 < rec.recaps.shifts.length; i++) {
+      const gap = rec.recaps.shifts[i + 1].shiftStart - rec.recaps.shifts[i].shiftEnd;
+      if (gap < 600) throw new Error(`CARBONFIX BUG-06: DST recap shift gap ${gap} < 600`);
+    }
+    const san = S.sanitizeConfig({ ...E.DEFAULT_CONFIG, adverseShifts: [T0], sixteenHourShifts: [T0] });
+    if (san.adverseShifts.length + san.sixteenHourShifts.length !== 1) {
+      throw new Error(`CARBONFIX BUG-07a: sanitizeConfig kept duplicate key in both lists: ${JSON.stringify(san)}`);
+    }
+  }
+
+  // BUG-09: sim restore completeness (mph, trip, split, loadCheck, activeDriveOdo, odometerSamples, mphBeforeOdo)
+  {
+    const now9 = Math.floor(Date.now() / 60000);
+    S.setState({
+      nowOverride: null, mph: 55,
+      trip: { ...S.DEFAULT_TRIP, miles: 500 },
+      split: { ...S.DEFAULT_SPLIT, drive: 180 },
+      loadCheck: { ...S.DEFAULT_LOADCHECK, miles: 400 },
+      odometerSamples: [], activeDriveOdo: null, mphBeforeOdo: null,
+    });
+    S.setState({ nowOverride: now9 + 300 });
+    S.setState({
+      mph: 61,
+      trip: { ...S.DEFAULT_TRIP, miles: 777 },
+      split: { ...S.DEFAULT_SPLIT, drive: 123 },
+      loadCheck: { ...S.DEFAULT_LOADCHECK, miles: 999 },
+      mphBeforeOdo: 55,
+      activeDriveOdo: { odo: 1000, at: now9 + 300 },
+      odometerSamples: [{ miles: 55, minutes: 60, at: now9 + 300 }],
+    });
+    A.useRealClock();
+    const st = S.getState();
+    if (st.mph !== 55 || st.trip.miles !== 500 || st.split.drive !== 180 || st.loadCheck.miles !== 400 || st.mphBeforeOdo !== null || st.activeDriveOdo !== null || (st.odometerSamples?.length ?? 0) !== 0) {
+      throw new Error(`CARBONFIX BUG-09: sim restore leaked fields: ${JSON.stringify({ mph: st.mph, trip: st.trip.miles, split: st.split.drive, load: st.loadCheck.miles, odo: st.activeDriveOdo, samples: st.odometerSamples, before: st.mphBeforeOdo })}`);
+    }
+    S.setState({ ...S.INITIAL_STATE, tab: 'now' });
+  }
+
+  console.log('carbonfix (BUG-01, BUG-02, BUG-04, BUG-05, BUG-06, BUG-07a, BUG-09): OK');
 }
 console.log('OK');
