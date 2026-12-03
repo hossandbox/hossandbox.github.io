@@ -1165,6 +1165,10 @@ details.help > p { margin: 0 4px 8px; padding: 10px 12px; border-radius: var(--r
 .page.has-dock { scroll-padding-bottom: calc(61px + var(--dock-h, 160px) + 12px + env(safe-area-inset-bottom)); }
 .flow-dots span.opt:not(.on) { background: transparent; box-shadow: inset 0 0 0 1.5px var(--line); }
 
+/* Field report 2026-12-03: keep the header status pill strictly one line and clipped with ellipsis at all widths so enlarged Android font scaling can never collide with the clock. */
+.top-row > .pill { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 38px; max-width: 100%; }
+.top-row > .pill::before { display: inline-block; vertical-align: middle; margin: -2px 8px 0 0; }
+
 /* ---------- A11 (audit): narrow phones (≤ 380px) give more of the screen to the answer ---------- */
 @media (max-width: 380px) {
   /* the status capsule stays one line: the "· 20m" is what gives way, never the status */
@@ -2788,9 +2792,8 @@ label input, label select { background: var(--screen); }
 .sheet-backdrop, button.sheet-backdrop { background: rgba(2,8,26,.62); }
 
 /* ---- the header: one line, the live clock is the HAND ---- */
-.top .pill { font-size: 14px; min-height: 40px; padding: 0 var(--s-12) 0 var(--s-12); }
-@media (min-width: 380px) { .top .pill { white-space: nowrap; } }
-.top .clock { color: var(--text); font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
+.top .pill { font-size: 14px; min-height: 40px; padding: 0 var(--s-12); }
+.top .clock { color: var(--text); font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
 .top .clock::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--hand); box-shadow: 0 0 6px color-mix(in srgb, var(--hand) 70%, transparent); flex: none; }
 /* the theme key keeps its words for screen readers and wide screens; on a phone the sun/moon says it */
 .theme-word { margin-left: 2px; }
@@ -4141,3 +4144,11 @@ button.walkthrough-skip {
     gap: var(--s-16) var(--s-20);
   }
 }
+
+/* Terms of Use inside Settings -> About */
+.terms-of-use { display: flex; flex-direction: column; gap: var(--s-8); }
+.terms-of-use h3 { margin: 0; font-size: 15px; font-weight: 800; color: var(--text); }
+.terms-of-use h4 { margin: 6px 0 0; font-size: 13px; font-weight: 800; color: var(--text); }
+.terms-of-use p { margin: 0; line-height: 1.45; }
+.terms-of-use ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.terms-of-use li { line-height: 1.4; }

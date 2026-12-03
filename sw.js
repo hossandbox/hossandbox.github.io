@@ -1,4 +1,4 @@
-const CACHE = 'clock14-' + ("2026-12-02 23:30");
+const CACHE = 'clock14-' + ("2026-12-03 10:41");
 const ASSETS = ['./', './index.html', './app.js', './styles.css', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png',
   './splash-1080x1920.webp', './splash-1179x2556.webp', './intro-3s.mp4',
   './fonts/atkinson-next-400.woff2', './fonts/atkinson-next-600.woff2', './fonts/atkinson-next-700.woff2', './fonts/atkinson-next-800.woff2',
