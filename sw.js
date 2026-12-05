@@ -1,4 +1,4 @@
-const CACHE = 'clock14-' + ("2026-12-03 21:54");
+const CACHE = 'clock14-' + ("2026-12-05 13:35");
 const OCR_CACHE = 'clock14-ocr-v1';
 const FETCH_TIMEOUT_MS = 5000;
 const ASSETS = ['./', './index.html', './app.js', './styles.css', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png',

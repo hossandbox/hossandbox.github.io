@@ -4152,3 +4152,134 @@ button.walkthrough-skip {
 .terms-of-use p { margin: 0; line-height: 1.45; }
 .terms-of-use ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .terms-of-use li { line-height: 1.4; }
+
+
+/* ===================================================================================
+   WEB BUILD — First-run email/code -> install flow, unlock/restore, license key, referral
+   =================================================================================== */
+.web-onboard-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(8px);
+  overflow-y: auto;
+}
+.web-onboard-card {
+  width: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-10);
+  margin: auto;
+}
+.web-onboard-card h2 {
+  margin: 0 0 6px;
+  font-size: 20px;
+  line-height: 1.25;
+  color: var(--text);
+}
+.web-onboard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-8);
+}
+.web-step-pill {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: var(--r-pill);
+  background: var(--screen);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+}
+.web-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 8px 0;
+}
+.web-field input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--screen);
+  color: var(--text);
+  font-size: 16px;
+}
+.web-onboard-links,
+.web-price-actions,
+.web-mode-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-8);
+  margin-top: var(--s-8);
+}
+.web-restore-panel {
+  margin-top: var(--s-10);
+  padding-top: var(--s-10);
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+.web-key-box {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--screen);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.web-key-val {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  word-break: break-all;
+}
+.web-ref-badge {
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+  background: var(--screen);
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+.web-ref-link {
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--screen);
+  border: 1px solid var(--line);
+  color: var(--text);
+  word-break: break-all;
+}
+.web-install-steps {
+  margin: 8px 0 12px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  line-height: 1.45;
+}
+.web-err {
+  color: var(--bad);
+  font-weight: 600;
+}
+.web-ok {
+  color: var(--good);
+  font-weight: 600;
+}
+.web-support-foot {
+  margin: 4px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
