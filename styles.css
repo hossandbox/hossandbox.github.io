@@ -2483,6 +2483,67 @@ main.drive.drive-enter {
     -webkit-print-color-adjust: exact;
   }
 
+  /* Item 10 (L1): Isolate .records-req-preview when printing from the records-request panel. */
+  body.printing-records-request .app:not(.has-print-report),
+  body:has(.records-req-preview) .app:not(.has-print-report) {
+    height: auto !important;
+    overflow: visible !important;
+    display: block !important;
+    background: #ffffff !important;
+  }
+  body.printing-records-request .app:not(.has-print-report) > :not(.sheet-wrap),
+  body:has(.records-req-preview) .app:not(.has-print-report) > :not(.sheet-wrap) {
+    display: none !important;
+  }
+  body.printing-records-request .app:not(.has-print-report) .sheet-wrap,
+  body:has(.records-req-preview) .app:not(.has-print-report) .sheet-wrap {
+    position: static !important;
+    inset: auto !important;
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+  }
+  body.printing-records-request .app:not(.has-print-report) .sheet-backdrop,
+  body.printing-records-request .app:not(.has-print-report) .sheet-handle,
+  body.printing-records-request .app:not(.has-print-report) .sheet-head,
+  body.printing-records-request .app:not(.has-print-report) .records-req-flow > :not(.records-req-preview-wrap),
+  body.printing-records-request .app:not(.has-print-report) .records-req-preview-wrap > :not(.records-req-preview),
+  body:has(.records-req-preview) .app:not(.has-print-report) .sheet-backdrop,
+  body:has(.records-req-preview) .app:not(.has-print-report) .sheet-handle,
+  body:has(.records-req-preview) .app:not(.has-print-report) .sheet-head,
+  body:has(.records-req-preview) .app:not(.has-print-report) .records-req-flow > :not(.records-req-preview-wrap),
+  body:has(.records-req-preview) .app:not(.has-print-report) .records-req-preview-wrap > :not(.records-req-preview) {
+    display: none !important;
+  }
+  body.printing-records-request .app:not(.has-print-report) .sheet,
+  body:has(.records-req-preview) .app:not(.has-print-report) .sheet {
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+  body.printing-records-request .app:not(.has-print-report) .records-req-preview,
+  body:has(.records-req-preview) .app:not(.has-print-report) .records-req-preview {
+    display: block !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    background: #ffffff !important;
+    color: #0b1117 !important;
+    font: 11pt/1.5 Georgia, "Times New Roman", serif !important;
+    white-space: pre-wrap !important;
+  }
+
   .print-report .pr-head {
     padding-bottom: 10px;
     margin-bottom: 12px;
@@ -4282,4 +4343,191 @@ button.walkthrough-skip {
   margin: 4px 0 0;
   padding-top: 8px;
   border-top: 1px solid var(--line);
+}
+
+/* ===================================================================================
+   NEXT PATCH (Items 3, 5, 7, 8, 9, 10, 11)
+   =================================================================================== */
+.bug-diag-preview {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--screen);
+  color: var(--text);
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.backup-warning-note {
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--screen);
+  color: var(--text);
+}
+.about-version-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-10);
+  flex-wrap: wrap;
+  padding: 10px 0 6px;
+  border-top: 1px solid var(--line);
+}
+.about-version-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Item 7: Smartphone-only desktop gate */
+.desktop-gate {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background-color: var(--bg);
+  background-image: linear-gradient(180deg, var(--ground-hi) 0%, var(--ground-lo) 100%);
+  color: var(--text);
+}
+.desktop-gate-card {
+  width: min(440px, 100%);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-12);
+  padding: 28px 24px;
+}
+.desktop-gate-eyebrow {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}
+.desktop-gate-card h1 {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.25;
+  color: var(--text);
+}
+.desktop-gate-lead {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.desktop-qr-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  background: var(--screen);
+  border: 1px solid var(--line);
+}
+.desktop-qr {
+  display: block;
+  border-radius: 6px;
+}
+
+/* Item 10: Carrier records-request letter */
+.records-req-flow,
+.pdf-import-flow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-10);
+}
+.records-req-explainer,
+.exp-banner,
+.pdf-summary-card,
+.teach-eld-box {
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--screen);
+  color: var(--text);
+}
+.records-req-cadence {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-8);
+  margin-bottom: 6px;
+}
+.records-req-preview {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 240px;
+  overflow: auto;
+  font-family: inherit;
+  line-height: 1.45;
+}
+.records-req-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8);
+}
+
+/* Item 11: Experimental badge + Teach Clock 14 screenshot cropper */
+.exp-badge,
+.exp-badge-inline {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+.exp-badge-inline {
+  margin-left: 6px;
+}
+.teach-eld-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.teach-shot-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  min-height: 80px;
+}
+.teach-shot-canvas {
+  max-width: 100%;
+  max-height: 220px;
+  height: auto;
+  display: block;
+  border-radius: 4px;
+}
+.teach-crop-sliders {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.teach-crop-sliders label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }

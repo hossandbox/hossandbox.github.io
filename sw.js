@@ -1,15 +1,16 @@
-const CACHE = 'clock14-' + ("2026-12-05 13:35");
+const CACHE = 'clock14-' + ("2026-12-06 00:35");
 const OCR_CACHE = 'clock14-ocr-v1';
+const PDF_CACHE = 'clock14-pdf-v1';
 const FETCH_TIMEOUT_MS = 5000;
 const ASSETS = ['./', './index.html', './app.js', './styles.css', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png',
   './splash-1080x1920.webp', './splash-1179x2556.webp', './intro-3s.mp4',
   './fonts/atkinson-next-400.woff2', './fonts/atkinson-next-600.woff2', './fonts/atkinson-next-700.woff2', './fonts/atkinson-next-800.woff2',
-  './fonts/atkinson-mono-500.woff2', './fonts/atkinson-mono-700.woff2', ...["./chunk-EUO5CCTP.js"]];
+  './fonts/atkinson-mono-500.woff2', './fonts/atkinson-mono-700.woff2', ...["./chunk-DG2IS4BQ.js"]];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((ks) => Promise.all(ks.filter((k) => k !== CACHE && k !== OCR_CACHE).map((k) => caches.delete(k))))
+      .then((ks) => Promise.all(ks.filter((k) => k !== CACHE && k !== OCR_CACHE && k !== PDF_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -45,13 +46,14 @@ self.addEventListener('fetch', (e) => {
   const reqUrl = new URL(e.request.url);
   const sameOrigin = reqUrl.origin === self.location.origin;
   const isOcr = sameOrigin && /(?:^|\/)ocr\//.test(reqUrl.pathname);
+  const isPdf = sameOrigin && /(?:^|\/)pdf\//.test(reqUrl.pathname);
   e.respondWith(
     fetchWithTimeout(e.request)
       .then((r) => {
         const resSameOrigin = !r.url || new URL(r.url).origin === self.location.origin;
         if (r.ok && sameOrigin && resSameOrigin && !r.redirected && contentTypeMatches(e.request, reqUrl, r)) {
           const copy = r.clone();
-          caches.open(isOcr ? OCR_CACHE : CACHE).then((c) => c.put(e.request, copy));
+          caches.open(isOcr ? OCR_CACHE : isPdf ? PDF_CACHE : CACHE).then((c) => c.put(e.request, copy));
         }
         return r;
       })
