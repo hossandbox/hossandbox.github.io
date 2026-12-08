@@ -1,11 +1,11 @@
-const CACHE = 'clock14-' + ("2026-12-06 00:35");
+const CACHE = 'clock14-' + ("2026-12-08 14:46");
 const OCR_CACHE = 'clock14-ocr-v1';
 const PDF_CACHE = 'clock14-pdf-v1';
 const FETCH_TIMEOUT_MS = 5000;
 const ASSETS = ['./', './index.html', './app.js', './styles.css', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png',
   './splash-1080x1920.webp', './splash-1179x2556.webp', './intro-3s.mp4',
   './fonts/atkinson-next-400.woff2', './fonts/atkinson-next-600.woff2', './fonts/atkinson-next-700.woff2', './fonts/atkinson-next-800.woff2',
-  './fonts/atkinson-mono-500.woff2', './fonts/atkinson-mono-700.woff2', ...["./chunk-DG2IS4BQ.js"]];
+  './fonts/atkinson-mono-500.woff2', './fonts/atkinson-mono-700.woff2', ...["./chunk-JRU6VK6V.js","./chunk-SNL2RHOA.js","./chunk-DG2IS4BQ.js"]];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(
